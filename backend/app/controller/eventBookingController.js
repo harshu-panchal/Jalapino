@@ -914,7 +914,9 @@ export const processPaymentForBooking = async (req, res) => {
             return handleResponse(res, 403, 'Unauthorized');
         }
 
-        if (['CANCELLED', 'COMPLETED'].includes(booking.overallStatus)) {
+        // COMPLETED booking: only the remaining balance (after advance) can be paid.
+        const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED' && Number(booking.amountPaid) > 0;
+        if (booking.overallStatus === 'CANCELLED' || (booking.overallStatus === 'COMPLETED' && !isRemainingAfterCompletion)) {
             return handleResponse(res, 400, 'Booking can no longer be paid');
         }
         if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {

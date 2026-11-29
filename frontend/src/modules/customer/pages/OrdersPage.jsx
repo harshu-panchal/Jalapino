@@ -634,7 +634,7 @@ const OrdersPage = () => {
             }
 
             const options = {
-                key: "rzp_test_S3IcSS1NbymL6D", 
+                key: import.meta.env.VITE_RAZORPAY_KEY_ID,
                 amount: rzpRes.data.result.amount,
                 currency: "INR",
                 name: "Jalpaino Events",

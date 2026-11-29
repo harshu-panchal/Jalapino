@@ -64,7 +64,11 @@ export const createRazorpayEcommerceOrder = async (req, res) => {
             const booking = await EventBooking.findById(orderId);
             if (booking) {
                 if (String(booking.customer) !== String(userId)) return handleResponse(res, 403, 'You are not allowed to pay for this booking');
-                if (['CANCELLED', 'COMPLETED'].includes(booking.overallStatus)) return handleResponse(res, 400, 'Booking can no longer be paid');
+                // COMPLETED booking: only the remaining balance (after advance) can be paid.
+                const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED' && Number(booking.amountPaid) > 0;
+                if (booking.overallStatus === 'CANCELLED' || (booking.overallStatus === 'COMPLETED' && !isRemainingAfterCompletion)) {
+                    return handleResponse(res, 400, 'Booking can no longer be paid');
+                }
                 const balance = round2(Number(booking.totalAmount || 0) - Number(booking.amountPaid || 0));
                 if (!(balance > 0)) return handleResponse(res, 409, 'This booking is already paid.');
                 const { checkEventBookingStillAvailable, EVENT_PAYMENT_HOLD_MS } = await import('./eventBookingController.js');

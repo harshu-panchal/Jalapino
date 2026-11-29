@@ -55,13 +55,13 @@ const BottomNav = () => {
                     <Link
                         key={item.path}
                         to={item.path}
-                        className="flex-1 flex flex-col items-center justify-center h-full relative group transition-all"
+                        className="flex-1 flex flex-col items-center justify-center h-full pt-1.5 relative group transition-all"
                     >
                         <div className="flex flex-col items-center justify-center relative">
                             <div
                                 className={cn(
                                     "transition-transform duration-300",
-                                    isActive ? "-translate-y-0.5 scale-110" : "translate-y-0 scale-100"
+                                    isActive ? "scale-105" : "scale-100"
                                 )}
                             >
                                 <item.icon
@@ -95,7 +95,7 @@ const BottomNav = () => {
 
                         {/* Top Accent Line for Active State */}
                         {isActive && (
-                            <div className="absolute -top-[1px] w-8 h-[3px] bg-primary rounded-full transition-opacity duration-300" />
+                            <div className="absolute top-0 w-8 h-[3px] bg-primary rounded-full transition-opacity duration-300" />
                         )}
                     </Link>
                     </React.Fragment>
