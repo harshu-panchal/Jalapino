@@ -187,6 +187,22 @@ const Home = () => {
   const [heroVisible, setHeroVisible] = useState(true);
   const [zoomVideoUrl, setZoomVideoUrl] = useState(null);
   const [zoomVideoScale, setZoomVideoScale] = useState(1);
+  // Featured Clips: which card has sound ON (only one at a time; all start muted for autoplay).
+  const [unmutedVideoId, setUnmutedVideoId] = useState(null);
+  const clipVideoRefs = useRef({});
+  const toggleClipSound = (id) => {
+    const next = unmutedVideoId === id ? null : id;
+    Object.entries(clipVideoRefs.current).forEach(([key, el]) => {
+      if (!el) return;
+      el.muted = key !== String(next);
+      if (key === String(next)) el.play?.().catch(() => {});
+    });
+    setUnmutedVideoId(next);
+  };
+  const muteAllClips = () => {
+    Object.values(clipVideoRefs.current).forEach((el) => { if (el) el.muted = true; });
+    setUnmutedVideoId(null);
+  };
   const categoriesRef = useRef(null);
   const [categoriesVisible, setCategoriesVisible] = useState(true);
 
@@ -654,6 +670,7 @@ const Home = () => {
                     className="relative shrink-0 w-[180px] md:w-[220px] aspect-[9/16] rounded-2xl overflow-hidden shadow-md cursor-pointer snap-start bg-slate-900 border border-slate-100 group"
                   >
                     <video
+                      ref={(el) => { clipVideoRefs.current[String(vid._id)] = el; }}
                       src={vid.videoUrl}
                       className="w-full h-full object-cover"
                       autoPlay
@@ -661,9 +678,22 @@ const Home = () => {
                       muted
                       playsInline
                     />
+                    {/* Sound ON / OFF for this clip */}
+                    <button
+                      type="button"
+                      aria-label={unmutedVideoId === vid._id ? "Mute" : "Unmute"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleClipSound(vid._id);
+                      }}
+                      className="absolute top-2 right-2 md:top-3 md:right-3 w-8 h-8 bg-black/60 hover:bg-black/80 backdrop-blur-md text-white rounded-full flex items-center justify-center text-sm shadow-md z-10 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      {unmutedVideoId === vid._id ? "🔊" : "🔇"}
+                    </button>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        muteAllClips();
                         setZoomVideoUrl(vid.videoUrl);
                         setZoomVideoScale(1);
                       }}
@@ -757,7 +787,6 @@ const Home = () => {
               )}
               autoPlay
               loop
-              muted
               playsInline
             />
           </div>

@@ -190,6 +190,9 @@ const GeneralBookingForm = () => {
         const closeMin = parseTimeToMinutes(seller.shopClosingTime);
         if (openMin === null || openMin === undefined || closeMin === null || closeMin === undefined || closeMin <= openMin) return '';
         const now = new Date();
+        // Only for TODAY's date. Next / other dates can be booked anytime (buffer rule still applies).
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        if (bookingDate && bookingDate !== todayStr) return '';
         const nowMin = now.getHours() * 60 + now.getMinutes();
         if (nowMin >= openMin && nowMin < closeMin) return '';
         return `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`;

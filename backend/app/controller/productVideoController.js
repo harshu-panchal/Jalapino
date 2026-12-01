@@ -179,9 +179,22 @@ export const subscribeToPlan = async (req, res) => {
 };
 
 // ─── CHECK VIDEO UPLOAD INTENT ─────────────────────────────────────────────────
+// Free product video: one clip up to 50 seconds (720p ~ 20-50 MB) and max 50 MB
+// is uploaded free - no payment and not counted in the seller's paid storage.
+export const FREE_VIDEO_MAX_MB = 50;
+export const FREE_VIDEO_MAX_SECONDS = 50;
+const isFreeVideo = (sizeMB, durationSec) => {
+    const mb = Number(sizeMB) || 0;
+    const sec = Number(durationSec) || 0;
+    return mb > 0 && mb <= FREE_VIDEO_MAX_MB && sec > 0 && sec <= FREE_VIDEO_MAX_SECONDS + 0.5;
+};
+
 export const checkVideoUploadIntent = async (req, res) => {
     try {
-        const { fileSizeMB } = req.body;
+        const { fileSizeMB, durationSec } = req.body;
+        if (isFreeVideo(fileSizeMB, durationSec)) {
+            return res.status(200).json({ success: true, requiresPayment: false, isFree: true, message: "Free video (up to 50 seconds)." });
+        }
         const sellerId = req.user.id;
 
         const seller = await Seller.findById(sellerId);
@@ -274,8 +287,9 @@ export const uploadProductVideo = async (req, res) => {
             }
         }
 
-        const newTotalMB = usedMB + fileSizeMB;
-        const requiresPayment = newTotalMB > includedMB;
+        const freeVideo = isFreeVideo(fileSizeMB, req.body?.durationSec);
+        const newTotalMB = freeVideo ? usedMB : usedMB + fileSizeMB;
+        const requiresPayment = !freeVideo && newTotalMB > includedMB;
 
         if (requiresPayment) {
             // Only successful online (Razorpay) payment allows upload — no COD.

@@ -710,6 +710,7 @@ const AddProduct = () => {
     setVideoUploading(true);
     try {
       const uploadData = new FormData();
+      if (file.durationSec) uploadData.append('durationSec', String(file.durationSec));
       uploadData.append('video', file);
 
       if (paymentParams.paymentMethod) {
@@ -755,10 +756,23 @@ const AddProduct = () => {
         return;
       }
 
+      // Video length (seconds) - clips up to 50 sec are free.
+      const durationSec = await new Promise((resolve) => {
+        try {
+          const url = URL.createObjectURL(file);
+          const v = document.createElement('video');
+          v.preload = 'metadata';
+          v.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(Number(v.duration) || 0); };
+          v.onerror = () => { URL.revokeObjectURL(url); resolve(0); };
+          v.src = url;
+        } catch (err) { resolve(0); }
+      });
+      file.durationSec = durationSec;
+
       const checkToast = toast.loading('Checking storage limits...');
 
       try {
-        const intentRes = await sellerApi.checkVideoUploadIntent({ fileSizeMB });
+        const intentRes = await sellerApi.checkVideoUploadIntent({ fileSizeMB, durationSec });
         toast.dismiss(checkToast);
 
         const { requiresPayment, totalAmount, mbToCharge, razorpayOrder, includedMB, usedMB, extraMBPrice } = intentRes.data;

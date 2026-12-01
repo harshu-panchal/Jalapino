@@ -50,7 +50,9 @@ export const createBooking = async (req, res) => {
     if (seller?.shopTimingsEnabled && shopOpenMin !== null && shopCloseMin !== null && shopCloseMin > shopOpenMin) {
       const nowIST = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
       const nowMin = nowIST.getUTCHours() * 60 + nowIST.getUTCMinutes();
-      if (nowMin < shopOpenMin || nowMin >= shopCloseMin) {
+      // Only for TODAY's booking date (IST). Other dates: allowed anytime (buffer rule below still applies).
+      const isTodayBooking = String(bookingDate || '').slice(0, 10) === nowIST.toISOString().slice(0, 10);
+      if (isTodayBooking && (nowMin < shopOpenMin || nowMin >= shopCloseMin)) {
         return handleResponse(res, 400, `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`);
       }
     }
