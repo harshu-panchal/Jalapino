@@ -21,6 +21,9 @@ const advanceOf = (r) => {
 };
 const balanceOf = (r) => Math.max(0, round2(totalOf(r) - (Number(r?.amountPaid) || 0)));
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+// Admin toggles (per seller): Seller Quotation / Quote Revision / Customer Approval.
+const QUOTE_FLAGS = 'quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval';
+const loadQuoteFlags = (sellerId) => Seller.findById(sellerId).select(QUOTE_FLAGS).lean();
 
 const notifySeller = (r, message) => {
     try {
@@ -123,7 +126,7 @@ export const createCustomizationRequest = async (req, res) => {
 export const getMyCustomizationRequests = async (req, res) => {
     try {
         const items = await CustomizationRequest.find({ customer: customerIdOf(req) })
-            .populate('seller', 'shopName name')
+            .populate('seller', `shopName name ${QUOTE_FLAGS}`)
             .sort({ createdAt: -1 })
             .lean();
         return handleResponse(res, 200, 'Customization requests fetched', items);
@@ -145,6 +148,10 @@ export const respondToCustomizationQuotation = async (req, res) => {
         if (!request) return;
         const { action, note = '' } = req.body || {};
         if (request.status !== 'QUOTED') return handleResponse(res, 400, 'There is no quotation awaiting your response');
+        const flags = await loadQuoteFlags(request.seller);
+        if (action === 'REQUEST_REVISION' && !flags?.quoteQuoteRevision) {
+            return handleResponse(res, 400, 'Quote revision is not available for this seller');
+        }
         if (action === 'APPROVE') {
             request.status = 'APPROVED';
             request.quotation.approvedAt = new Date();
@@ -266,6 +273,7 @@ export const getSellerCustomizationRequests = async (req, res) => {
     try {
         const items = await CustomizationRequest.find({ seller: sellerIdOf(req) })
             .populate('customer', 'name phone')
+            .populate('seller', QUOTE_FLAGS)
             .sort({ createdAt: -1 })
             .lean();
         return handleResponse(res, 200, 'Customization requests fetched', items);
@@ -291,14 +299,18 @@ export const sendCustomizationQuotation = async (req, res) => {
         if (!['REQUESTED', 'REVISION_REQUESTED', 'QUOTED'].includes(request.status)) {
             return handleResponse(res, 400, 'Quotation can no longer be changed for this request');
         }
-        request.quotation = { ...(request.quotation?.toObject?.() || {}), amount: round2(amount), note, sentAt: new Date() };
-        request.status = 'QUOTED';
+        const flags = await loadQuoteFlags(request.seller);
+        if (!flags?.quoteSellerQuotation) return handleResponse(res, 400, 'Seller Quotation is not enabled for your account');
+        // Customer Approval OFF -> the quotation is final, customer goes straight to payment.
+        const needsApproval = Boolean(flags?.quoteCustomerApproval);
+        request.quotation = { ...(request.quotation?.toObject?.() || {}), amount: round2(amount), note, sentAt: new Date(), ...(needsApproval ? {} : { approvedAt: new Date() }) };
+        request.status = needsApproval ? 'QUOTED' : 'APPROVED';
         await request.save();
         await postChatMessage({
             customerId: request.customer, sellerId: request.seller, sender: 'seller',
-            text: `Final Quotation (${request.requestId}): ${money(amount)}${note ? `\n${note}` : ''}\nPlease approve it in My Orders > Events.`,
+            text: `Final Quotation (${request.requestId}): ${money(amount)}${note ? `\n${note}` : ''}\n${needsApproval ? 'Please approve it in My Orders > Events.' : 'Please complete the payment in My Orders > Events.'}`,
         }).catch(() => {});
-        notifyCustomer(request, `Your seller sent a final quotation of ${money(amount)} for ${request.requestId}. Please review and approve.`);
+        notifyCustomer(request, `Your seller sent a final quotation of ${money(amount)} for ${request.requestId}. ${needsApproval ? 'Please review and approve.' : 'Please complete the payment.'}`);
         return handleResponse(res, 200, 'Quotation sent to the customer', request);
     } catch (error) {
         console.error('sendCustomizationQuotation error:', error);

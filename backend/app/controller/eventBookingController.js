@@ -114,10 +114,31 @@ export const findEventCapacityConflict = async ({ seller, sellerId, eventDateStr
                 )
             ) || null;
         }
-        const requestedShopCode = String(selectedShop?.uniqueCode || '').trim().toUpperCase();
-        const requestedShopNo = String(selectedShop?.shopNo || '').trim();
         const hasProductCapacityLines = seller.capacityEnabled && selectedProductLines.some(line => line.uniqueCode);
-        if (seller.capacityEnabled && (requestedShopCode || requestedShopNo)) {
+        // Ek booking me alag-alag hall wale variants ho sakte hain -> har hall ka lock check karo (sirf pehle ka nahi).
+        const requestedShops = [];
+        if (seller.capacityEnabled) {
+            const pushShop = (shopLike) => {
+                const code = String(shopLike?.uniqueCode || '').trim().toUpperCase();
+                const no = String(shopLike?.shopNo || '').trim();
+                if (!code && !no) return;
+                if (requestedShops.some(s => (code && s.code === code) || (!code && no && s.no === no))) return;
+                requestedShops.push({ code, no, shopLike });
+            };
+            pushShop(selectedShop);
+            (seller.shopsAtLocation || []).forEach(s => {
+                if (!String(s.capacityType || 'SHOP CAPECITY').trim().toUpperCase().includes('SHOP')) return;
+                const matched = selectedProductLines.some(line =>
+                    (line.uniqueCode && String(s.uniqueCode || '').trim().toUpperCase() === String(line.uniqueCode).trim().toUpperCase()) ||
+                    (!line.uniqueCode && line.shopNo && String(s.shopNo || '').trim() === line.shopNo)
+                );
+                if (matched) pushShop(s);
+            });
+        }
+        for (const requested of requestedShops) {
+        const requestedShopCode = requested.code;
+        const requestedShopNo = requested.no;
+        {
             const shop = (seller.shopsAtLocation || []).find(s =>
                 String(s.uniqueCode || '').trim().toUpperCase() === requestedShopCode ||
                 (requestedShopNo && String(s.shopNo || '') === requestedShopNo)
@@ -130,7 +151,7 @@ export const findEventCapacityConflict = async ({ seller, sellerId, eventDateStr
                     String(line.uniqueCode || line.selectedVariant?.uniqueCode || '').trim().toUpperCase() === requestedShopCode ||
                     (requestedShopNo && String(line.shopNo || line.selectedVariant?.shopNo || '') === requestedShopNo)
                 ));
-            const shopType = String(shop.bookingType || selectedShop?.bookingType || 'MULTIPLE').toUpperCase();
+            const shopType = String(shop.bookingType || requested.shopLike?.bookingType || 'MULTIPLE').toUpperCase();
             // SINGLE shop capacity locks the whole selected date after the
             // first booking, even when another time slot is requested.
             // MULTIPLE shop capacity allows one booking per time slot; a
@@ -140,6 +161,7 @@ export const findEventCapacityConflict = async ({ seller, sellerId, eventDateStr
             if (shopBookings.length > 0) {
                 return { error: 'This variant is already booked for the selected date and time slot.', selectedShop };
             }
+        }
         }
 
         // Product capacity is date-only and independent from shop capacity.
@@ -236,6 +258,10 @@ export const checkEventBookingStillAvailable = async (booking, { includeHolds = 
     }
     const seller = await Seller.findById(sellerId);
     if (!seller) return null;
+    // Customer starting payment (Online / COD) after the seller's buffer time -> booking is rejected.
+    if (includeHolds && await closeBookingIfPastPaymentBuffer(booking, seller)) {
+        return PAYMENT_BUFFER_NOTE;
+    }
     const plain = (v) => (v && typeof v.toObject === 'function' ? v.toObject() : v);
     const capacityArgs = {
         seller,
@@ -264,6 +290,62 @@ export const checkEventBookingStillAvailable = async (booking, { includeHolds = 
 // bookings of the same seller on that date that no longer fit (same capacity rules)
 // are closed, and the customer + seller are told. Paid bookings are never touched.
 export const SLOT_TAKEN_NOTE = 'Slot booked by another customer (payment done).';
+
+// Seller's advance-booking buffer (same rule as at booking time): if the customer has not
+// paid by then, the unpaid booking is rejected automatically and a new booking is needed.
+export const PAYMENT_BUFFER_NOTE = 'Payment not done within the booking buffer time. Please book again.';
+export const closeBookingIfPastPaymentBuffer = async (booking, sellerDoc = null) => {
+    if (!booking || !['PENDING', 'PAYMENT_PENDING'].includes(booking.overallStatus)) return false;
+    if (isEventBookingCalendarLocked(booking) || hasActivePaymentHold(booking) || !booking.eventDate) return false;
+    const sellerId = (booking.services || []).map(s => s.seller?._id || s.seller).find(Boolean);
+    const seller = sellerDoc || (sellerId ? await Seller.findById(sellerId).select('advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime shopTimingsEnabled shopOpeningTime shopClosingTime').lean() : null);
+    if (!seller?.advanceBookingBufferEnabled) return false;
+    const eventDateStr = new Date(booking.eventDate).toISOString().split('T')[0];
+    if (isBookingWithinAdvanceNotice(seller, eventDateStr, String(booking.eventTime || '').trim())) return false;
+    booking.overallStatus = 'CANCELLED';
+    (booking.services || []).forEach(service => {
+        if (service.status !== 'COMPLETED') {
+            service.status = 'REJECTED';
+            service.sellerNotes = PAYMENT_BUFFER_NOTE;
+        }
+    });
+    await booking.save();
+    emitCustomerNotification('EVENT_BOOKING_REJECTED', {
+        userId: booking.customer,
+        bookingId: booking._id,
+        message: `Your booking ${booking.bookingId} was rejected because the payment was not done within the booking buffer time. Please book again.`,
+    });
+    if (sellerId) {
+        emitSellerNotification('EVENT_BOOKING_SLOT_TAKEN', {
+            userId: sellerId,
+            bookingId: booking._id,
+            message: `Booking ${booking.bookingId} was rejected automatically: the customer did not pay within the buffer time.`,
+        });
+    }
+    return true;
+};
+
+// Auto mode (cron): reject all unpaid bookings whose buffer time has passed.
+export const closeUnpaidBookingsPastBuffer = async () => {
+    try {
+        const unpaid = await EventBooking.find({
+            overallStatus: { $in: ['PENDING', 'PAYMENT_PENDING'] },
+            eventDate: { $exists: true },
+        });
+        let closed = 0;
+        for (const booking of unpaid) {
+            try {
+                if (await closeBookingIfPastPaymentBuffer(booking)) closed += 1;
+            } catch (e) {
+                console.error('Buffer auto-reject failed for booking', booking?._id, e?.message || e);
+            }
+        }
+        return closed;
+    } catch (error) {
+        console.error('Buffer auto-reject run failed:', error?.message || error);
+        return 0;
+    }
+};
 export const closeConflictingUnpaidBookings = async (paidBooking) => {
     try {
         const sellerId = (paidBooking?.services || []).map(s => s.seller).find(Boolean);
@@ -1262,7 +1344,23 @@ export const getSellerBookedSlots = async (req, res) => {
 
             bookingSlots.forEach(slot => {
                 bookedSlots.add(slot);
-                addShopUsage(resolveBookingShop(b), slot);
+                // Booking ke saare hall (selectedShop + har hall-variant) us slot par booked dikhao.
+                const bookingShops = [resolveBookingShop(b), ...(b.selectedProducts || []).map(line => {
+                    const code = String(line.uniqueCode || line.selectedVariant?.uniqueCode || '').trim().toUpperCase();
+                    const shopNo = String(line.shopNo || line.selectedVariant?.shopNo || '').trim();
+                    return sellerShops.find(shop =>
+                        String(shop.capacityType || 'SHOP CAPECITY').trim().toUpperCase().includes('SHOP') && (
+                            (code && String(shop.uniqueCode || '').trim().toUpperCase() === code) ||
+                            (!code && shopNo && String(shop.shopNo || '').trim() === shopNo))
+                    );
+                })].filter(Boolean);
+                const addedShopKeys = new Set();
+                bookingShops.forEach(shop => {
+                    const key = String(shop.uniqueCode || '').trim().toUpperCase() || `SHOP_NO:${String(shop.shopNo || '').trim()}`;
+                    if (addedShopKeys.has(key)) return;
+                    addedShopKeys.add(key);
+                    addShopUsage(shop, slot);
+                });
                 bookingVariants.forEach(product => addVariantUsage(product.productId, product.code, slot, product.quantity));
             });
         });

@@ -380,6 +380,16 @@ async function startScheduler() {
     getDocumentExpiryNotificationJobHandler()
   );
 
+  // Plan My Event: unpaid bookings past the seller's buffer time -> rejected automatically (every minute)
+  registerScheduledJob(
+    'eventPaymentBufferJob',
+    60 * 1000,
+    async () => {
+      const { closeUnpaidBookingsPastBuffer } = await import('./app/controller/eventBookingController.js');
+      await closeUnpaidBookingsPastBuffer();
+    }
+  );
+
   // Start all registered jobs
   await startScheduledJobs();
   registerSchedulerStopper(stopScheduledJobs);

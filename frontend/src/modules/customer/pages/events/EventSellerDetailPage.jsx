@@ -111,7 +111,7 @@ const getEventDetailRows = (info = {}) => {
             ['Couple Names', info?.coupleNames || info?.primaryContactName],
             ['Marriage Anniversary Date', fmtDate(info?.anniversaryDate)],
         ] : [
-            ['Primary Contact', info?.primaryContactName || info?.name],
+            ['Event Person Name', info?.primaryContactName || info?.name],
             ['Gender', cap(info?.gender)],
             ['Date of Birth', fmtDate(info?.dateOfBirth)],
         ]),
@@ -263,7 +263,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const activeTime = currentState.filterTime !== undefined ? currentState.filterTime : localFilterTime;
     const activeMultipleDates = currentState.filterMultipleDates !== undefined ? currentState.filterMultipleDates : localFilterMultipleDates;
     const activeRemarks = currentState.filterRemarks !== undefined ? currentState.filterRemarks : localFilterRemarks;
-    const activeEventInfo = currentState.eventInfo !== undefined ? currentState.eventInfo : localEventInfo;
+    const rawActiveEventInfo = currentState.eventInfo !== undefined ? currentState.eventInfo : localEventInfo;
+    // "Service at Seller Location" selected -> Seller Location = this seller's shop address (DB),
+    // so Plan Summary, Checkout, Orders and the seller all show the same address.
+    const activeEventInfo = rawActiveEventInfo?.serviceLocationType === 'seller'
+        ? { ...rawActiveEventInfo, sellerLocation: currentState.selectedSeller?.address || rawActiveEventInfo.sellerLocation || currentState.selectedSeller?.shopName || 'Seller Location' }
+        : rawActiveEventInfo;
     const isSavingInfo = currentState.savingInfo !== undefined ? currentState.savingInfo : localSavingInfo;
     const isSavedInfo = currentState.savedInfo !== undefined ? currentState.savedInfo : localSavedInfo;
 
@@ -590,11 +595,48 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const [zoomLevel, setZoomLevel] = useState(1);
     const selectedProductsStorageKey = `jalapino_plan_event_products_${selectedSeller?._id || 'seller'}`;
 
+    useEffect(() => { selectedProductsRef.current = selectedProducts; }, [selectedProducts]);
+    useEffect(() => { if (!imagePreview) stopQtyHold(); }, [imagePreview]);
+    useEffect(() => () => stopQtyHold(), []);
+
     const [failedImages, setFailedImages] = useState(new Set());
     const [isFullScreenImage, setIsFullScreenImage] = useState(false);
     // Full-screen photo: swipe / mouse drag / side-scroll to change photo (like retail).
     const swipeStartXRef = useRef(null);
     const wheelLockRef = useRef(0);
+    // Product popup +/-: mouse ko button par rakhne se qty apne aap badhti/ghatti hai, hatane par ruk jaati hai.
+    const qtyHoldTimerRef = useRef(null);
+    const selectedProductsRef = useRef([]);
+    const stopQtyHold = () => {
+        if (qtyHoldTimerRef.current) {
+            clearTimeout(qtyHoldTimerRef.current);
+            qtyHoldTimerRef.current = null;
+        }
+    };
+    const startQtyHold = (product, change) => {
+        stopQtyHold();
+        const variantKey = product.selectedVariant?.sku || product.selectedVariant?.name || 'default';
+        const getQty = () => {
+            const entry = selectedProductsRef.current.find(p => p._id === product._id && (p.selectedVariant?.sku || p.selectedVariant?.name || 'default') === variantKey);
+            return Number(entry?.quantity) || 0;
+        };
+        let lastQty = null;
+        const tick = (delay) => {
+            qtyHoldTimerRef.current = setTimeout(() => {
+                const qty = getQty();
+                // Item hat gaya, ya qty change nahi hui (limit aa gayi) -> ruk jao
+                if (qty <= 0 || qty === lastQty) { stopQtyHold(); return; }
+                if (change > 0) {
+                    const capConfig = getProductCapacityConfig(product, product.selectedVariant);
+                    if (capConfig && capConfig.maximum > 0 && getBookedVariantUsage(product, product.selectedVariant) + qty >= capConfig.maximum) { stopQtyHold(); return; }
+                }
+                lastQty = qty;
+                handleProductQuantityChange(product, change);
+                tick(150);
+            }, delay);
+        };
+        tick(400);
+    };
     const [modalSelectedVariant, setModalSelectedVariant] = useState(null);
     const [ticketSoldMap, setTicketSoldMap] = useState({});
     const [selectedShop, setSelectedShop] = useState(null);
@@ -1422,7 +1464,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         if (effectiveBookingType === 'individual') {
             const contactName = activeEventInfo?.primaryContactName?.trim() || activeEventInfo?.name?.trim() || eventData?.eventInfo?.primaryContactName?.trim() || eventData?.eventInfo?.name?.trim();
             if (!contactName) {
-                toast.error("Please enter Primary Contact name.");
+                toast.error("Please enter Event Person Name.");
                 const el = document.getElementById('event-details-section');
                 if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 return;
@@ -1503,13 +1545,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             const el = document.getElementById('event-details-section');
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
-        } else if (isSellerLocationEnabled && !sellerLoc) {
-            toast.error("Please enter Seller Location.");
-            const el = document.getElementById('event-details-section');
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return;
-        } else if (!funcLoc && !sellerLoc) {
-            toast.error("Please enter Function Location.");
+        } else if (isSellerLocationEnabled && !isFunctionLocationEnabled && (chosenType !== 'seller' || !sellerLoc)) {
+            toast.error("Please select Seller Location.");
             const el = document.getElementById('event-details-section');
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
@@ -2041,7 +2078,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 {(effectiveBookingType === 'corporate' ? isCorporateContactEnabled : effectiveBookingType === 'couple' ? isCoupleContactEnabled : isPrimaryContactEnabled) && (
                                     <div className="flex flex-col gap-1">
                                         <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                                            {effectiveBookingType === 'corporate' ? '🏢 Company Name' : effectiveBookingType === 'couple' ? '💑 Couple Names' : '👤 Primary Contact'}
+                                            {effectiveBookingType === 'corporate' ? '🏢 Company Name' : effectiveBookingType === 'couple' ? '💑 Couple Names' : '👤 Event Person Name'}
                                         </label>
                                         <input
                                             type="text"
@@ -2163,13 +2200,20 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 {isSellerLocationEnabled && (
                                     <div className="flex flex-col gap-1">
                                         <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">📍 Seller Location</label>
-                                        <input
-                                            type="text"
-                                            value={activeEventInfo.sellerLocation || ''}
-                                            onChange={e => handleEventInfoFieldChange('sellerLocation', e.target.value)}
-                                            placeholder="Seller's city/area"
-                                            className="border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold bg-slate-50 text-slate-700 outline-none focus:ring-2 focus:ring-purple-400 placeholder:text-slate-300"
-                                        />
+                                        {/* No box: only select. This seller's shop address (DB) is used everywhere. */}
+                                        <label className="flex items-center gap-2 py-2 text-sm font-semibold text-slate-700 cursor-pointer select-none">
+                                            <input
+                                                type="radio"
+                                                checked={activeEventInfo.serviceLocationType === 'seller'}
+                                                onChange={() => {}}
+                                                onClick={() => handleEventInfoFieldChange('serviceLocationType', activeEventInfo.serviceLocationType === 'seller' ? 'function' : 'seller')}
+                                                className="accent-purple-600 w-4 h-4"
+                                            />
+                                            🏢 Service at Seller Location
+                                        </label>
+                                        {activeEventInfo.serviceLocationType === 'seller' && selectedSeller?.address && (
+                                            <span className="text-[11px] font-semibold text-slate-500 break-words">{selectedSeller.address}</span>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -2967,7 +3011,20 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 {(activeSelectedShop || selectedShop) && (
                                     <div className="flex justify-between gap-4 text-purple-700 bg-purple-100/60 p-2 rounded-xl font-bold">
                                         <span>📍 Selected Shop / Area</span>
-                                        <span>{(activeSelectedShop || selectedShop).uniqueCode || `Shop ${(activeSelectedShop || selectedShop).shopNo}`}</span>
+                                        <span>{(() => {
+                                            // Alag-alag hall wale variants select hon to sabhi hall dikhao (sirf pehla nahi).
+                                            const hallNames = [];
+                                            selectedProducts.forEach(p => {
+                                                const v = p.selectedVariant || p.variants?.[0];
+                                                if (!isShopCapacityVariant(p, v)) return;
+                                                const shop = getShopForProductVariant(p, v);
+                                                const label = shop ? (shop.uniqueCode || `Shop ${shop.shopNo}`) : '';
+                                                if (label && !hallNames.includes(label)) hallNames.push(label);
+                                            });
+                                            return hallNames.length > 1
+                                                ? hallNames.join(', ')
+                                                : ((activeSelectedShop || selectedShop).uniqueCode || `Shop ${(activeSelectedShop || selectedShop).shopNo}`);
+                                        })()}</span>
                                     </div>
                                 )}
                                 {selectedProducts.filter(p => !p.tickets || p.tickets.length === 0).map((product, pIdx) => {
@@ -2997,7 +3054,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     {pricing.hasSalePrice && lineOriginalTotal > lineTotal && (
                                                         <span className="text-xs text-slate-400 line-through">₹{lineOriginalTotal.toLocaleString('en-IN')}</span>
                                                     )}
-                                                    <span>₹{lineTotal.toLocaleString('en-IN')}</span>
+                                                    <span>Total Price = ₹{lineTotal.toLocaleString('en-IN')}</span>
                                                     <button
                                                         type="button"
                                                         title="Remove item"
@@ -3389,6 +3446,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                 <button
                                                                     type="button"
                                                                     aria-label={`Decrease quantity`}
+                                                                    onPointerEnter={(e) => e.pointerType === 'mouse' && startQtyHold({
+                                                                        ...imagePreview.product,
+                                                                        price: modalUnitPrice,
+                                                                        selectedVariant: modalSelectedVariant,
+                                                                        selectedAddOns: combinedAppliedAddOns
+                                                                    }, -1)}
+                                                                    onPointerLeave={stopQtyHold}
                                                                     onClick={() => handleProductQuantityChange({
                                                                         ...imagePreview.product,
                                                                         price: modalUnitPrice,
@@ -3405,6 +3469,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                 <button
                                                                     type="button"
                                                                     aria-label={`Increase quantity`}
+                                                                    onPointerEnter={(e) => e.pointerType === 'mouse' && startQtyHold({
+                                                                        ...imagePreview.product,
+                                                                        price: modalUnitPrice,
+                                                                        selectedVariant: modalSelectedVariant,
+                                                                        selectedAddOns: combinedAppliedAddOns
+                                                                    }, 1)}
+                                                                    onPointerLeave={stopQtyHold}
                                                                     disabled={(() => {
                                                                         const capConfig = getProductCapacityConfig(imagePreview.product, modalSelectedVariant);
                                                                         const bookedUsage = getBookedVariantUsage(imagePreview.product, modalSelectedVariant);
@@ -3715,6 +3786,46 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             type="button"
                                                             onClick={() => {
                                                                 const targetVariantKey = modalSelectedVariant?.sku || modalSelectedVariant?.name || 'default';
+                                                                // Product pehle se kisi aur variant ke saath selection me hai aur popup me naya variant chuna ->
+                                                                // View Details par wahi chuna hua variant summary me jaaye (pehla wala nahi).
+                                                                const sameProductEntries = selectedProducts.filter(p => p._id === imagePreview.product?._id);
+                                                                const hasTargetEntry = sameProductEntries.some(p => (p.selectedVariant?.sku || p.selectedVariant?.name || 'default') === targetVariantKey);
+                                                                let switchVariant = null;
+                                                                if (!hasTargetEntry && sameProductEntries.length >= 1 && modalSelectedVariant) {
+                                                                    if (isVariantBooked(imagePreview.product, modalSelectedVariant)) {
+                                                                        toast.error(getVariantUnavailableMessage(imagePreview.product, modalSelectedVariant));
+                                                                        return;
+                                                                    }
+                                                                    const capConfig = getProductCapacityConfig(imagePreview.product, modalSelectedVariant);
+                                                                    // 1 hi variant add hai -> usi ko naye variant se badlo (qty same); 2+ add hain -> chuna hua variant naya add karo.
+                                                                    const addAsNew = sameProductEntries.length > 1;
+                                                                    let nextQty = addAsNew ? 1 : (Number(sameProductEntries[0].quantity) || 1);
+                                                                    if (capConfig) {
+                                                                        if (capConfig.minimum > 0 && nextQty < capConfig.minimum) nextQty = capConfig.minimum;
+                                                                        if (capConfig.maximum > 0) {
+                                                                            const left = capConfig.maximum - getBookedVariantUsage(imagePreview.product, modalSelectedVariant);
+                                                                            if (left < Math.max(1, capConfig.minimum || 0)) {
+                                                                                toast.error(`Only ${Math.max(0, left)} capacity left for this variant`);
+                                                                                return;
+                                                                            }
+                                                                            if (nextQty > left) nextQty = left;
+                                                                        }
+                                                                    }
+                                                                    switchVariant = {
+                                                                        addAsNew,
+                                                                        oldKey: sameProductEntries[0].selectedVariant?.sku || sameProductEntries[0].selectedVariant?.name || 'default',
+                                                                        quantity: nextQty,
+                                                                        variant: capConfig ? {
+                                                                            ...modalSelectedVariant,
+                                                                            uniqueCode: capConfig.uniqueCode,
+                                                                            shopNo: capConfig.shopNo,
+                                                                            bookingType: capConfig.bookingType,
+                                                                            capacityType: capConfig.capacityType,
+                                                                            minimum: capConfig.minimum,
+                                                                            maximum: capConfig.maximum
+                                                                        } : modalSelectedVariant
+                                                                    };
+                                                                }
                                                                 setSelectedProducts(prev => {
                                                                     const existingIdx = prev.findIndex(p => p._id === imagePreview.product?._id && (p.selectedVariant?.sku || p.selectedVariant?.name || 'default') === targetVariantKey);
                                                                     if (existingIdx >= 0) {
@@ -3726,6 +3837,14 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                             price: modalUnitPrice
                                                                         };
                                                                         return updated;
+                                                                    }
+                                                                    if (switchVariant?.addAsNew) {
+                                                                        return [...prev, { ...imagePreview.product, quantity: switchVariant.quantity, selectedVariant: switchVariant.variant, selectedAddOns: combinedAppliedAddOns, price: modalUnitPrice }];
+                                                                    }
+                                                                    if (switchVariant) {
+                                                                        return prev.map(p => (p._id === imagePreview.product?._id && (p.selectedVariant?.sku || p.selectedVariant?.name || 'default') === switchVariant.oldKey)
+                                                                            ? { ...p, selectedVariant: switchVariant.variant, quantity: switchVariant.quantity, selectedAddOns: combinedAppliedAddOns, price: modalUnitPrice }
+                                                                            : p);
                                                                     }
                                                                     // Do NOT auto-add the product if user didn't click "Add to Selection"
                                                                     return prev;

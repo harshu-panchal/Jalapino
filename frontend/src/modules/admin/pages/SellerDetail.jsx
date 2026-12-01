@@ -989,8 +989,8 @@ const SellerDetail = () => {
                                                         <h6 className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Contact & Ticketing Options</h6>
                                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                             <PermissionToggle
-                                                                label="Primary Contact"
-                                                                description="Allow primary contact details collection"
+                                                                label="Event Person Name"
+                                                                description="Allow event person details collection"
                                                                 checked={seller.primaryContactEnabled}
                                                                 disabled={!isEditMode}
                                                                 activeColor="bg-blue-500" hoverColor="group-hover:text-blue-600"

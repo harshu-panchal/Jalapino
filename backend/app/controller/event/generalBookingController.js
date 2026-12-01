@@ -4,7 +4,7 @@ import SellerVenueAvailability from '../../models/event/SellerVenueAvailability.
 import Product from '../../models/product.js';
 import Notification from '../../models/notification.js';
 import handleResponse from '../../utils/helper.js';
-import { parseTimeToMinutes } from '../../utils/advanceBooking.js';
+import { parseTimeToMinutes, isBookingWithinAdvanceNotice, getAdvanceNoticeCheckAt, getAdvanceBookingHours } from '../../utils/advanceBooking.js';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
 import { notify } from '../../modules/notifications/notification.service.js';
@@ -53,6 +53,15 @@ export const createBooking = async (req, res) => {
       if (nowMin < shopOpenMin || nowMin >= shopCloseMin) {
         return handleResponse(res, 400, `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`);
       }
+    }
+
+    // Seller profile advance-booking buffer (same as Plan My Event): e.g. closing 4 PM,
+    // buffer 1 hour -> tickets for that slot can be booked only till 3 PM.
+    if (seller && !isBookingWithinAdvanceNotice(seller, bookingDate, timeSlot)) {
+      const checkAt = getAdvanceNoticeCheckAt(seller, bookingDate, timeSlot);
+      const hrs = getAdvanceBookingHours(seller);
+      const checkLabel = checkAt ? checkAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'closing time';
+      return handleResponse(res, 400, `Booking closed for this slot. Tickets can be booked only up to ${hrs} hour(s) before ${checkLabel}.`);
     }
 
     // 1. Validate Member details & Age Eligibility

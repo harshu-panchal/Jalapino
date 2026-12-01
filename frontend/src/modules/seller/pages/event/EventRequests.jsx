@@ -25,7 +25,7 @@ const getEventDetailRows = (info = {}) => {
             ['Couple Names', info?.coupleNames || info?.primaryContactName],
             ['Marriage Anniversary Date', fmtDate(info?.anniversaryDate)],
         ] : [
-            ['Primary Contact', info?.primaryContactName || info?.name],
+            ['Event Person Name', info?.primaryContactName || info?.name],
             ['Gender', cap(info?.gender)],
             ['Date of Birth', fmtDate(info?.dateOfBirth)],
         ]),
@@ -230,7 +230,18 @@ const EventRequests = () => {
                                     <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-purple-200 bg-purple-50 p-3">
                                         <span className="text-xs font-black text-purple-900">📍 Selected Shop / Area</span>
                                         <span className="text-xs font-extrabold text-purple-700">
-                                            {req.selectedShop.uniqueCode || `Shop ${req.selectedShop.shopNo || ''}`} {req.selectedShop.bookingType ? `(${req.selectedShop.bookingType})` : ''}
+                                            {(() => {
+                                                // Booking ke saare hall/area dikhao (selectedShop + har hall wala variant).
+                                                const labels = [];
+                                                const main = req.selectedShop.uniqueCode || (req.selectedShop.shopNo ? `Shop ${req.selectedShop.shopNo}` : '');
+                                                if (main) labels.push(main);
+                                                (Array.isArray(req.selectedProducts) ? req.selectedProducts : []).forEach(line => {
+                                                    if (!String(line?.selectedVariant?.capacityType || '').toUpperCase().includes('SHOP')) return;
+                                                    const code = String(line.uniqueCode || line.selectedVariant?.uniqueCode || '').trim();
+                                                    if (code && !labels.some(l => l.toUpperCase() === code.toUpperCase())) labels.push(code);
+                                                });
+                                                return labels.join(', ') || `Shop ${req.selectedShop.shopNo || ''}`;
+                                            })()} {req.selectedShop.bookingType ? `(${req.selectedShop.bookingType})` : ''}
                                         </span>
                                     </div>
                                 )}

@@ -8,6 +8,7 @@ import { getStoredAuthToken } from "@core/utils/authStorage";
 import { STORAGE_KEYS } from "@core/utils/storageKeys";
 import { onNotificationNew } from "@core/services/orderSocket";
 import NotificationPopup from "@shared/layout/NotificationPopup";
+import { getNotificationSeenAt, markNotificationsSeen, countUnseenNotifications, NOTIFICATION_SEEN_EVENT } from "@core/utils/notificationSeen";
 
 // Customer header bell. category "retail" -> retail notifications only,
 // "event" -> Plan My Event booking notifications only (all from DB, live via socket).
@@ -21,9 +22,13 @@ const CustomerNotificationBell = ({ category = "retail", className = "", iconSiz
   const [mobileStyle, setMobileStyle] = React.useState(null);
   const [open, setOpen] = React.useState(false);
   const [notifications, setNotifications] = React.useState([]);
-  const [count, setCount] = React.useState(0);
+  const [totalCount, setTotalCount] = React.useState(0);
 
   const getToken = React.useCallback(() => getStoredAuthToken(STORAGE_KEYS.AUTH_CUSTOMER), []);
+  // Facebook-style: opening the bell clears the badge; only newer notifications count after that.
+  const seenScope = `customer_${category}`;
+  const [seenAt, setSeenAt] = React.useState(() => getNotificationSeenAt(seenScope, getToken()));
+  const count = countUnseenNotifications(notifications, seenAt, totalCount);
   const authHeaders = React.useCallback(() => {
     const token = getToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -39,7 +44,7 @@ const CustomerNotificationBell = ({ category = "retail", className = "", iconSiz
       const result = res?.data?.result || {};
       setNotifications(Array.isArray(result.notifications) ? result.notifications : []);
       // Same as seller panel: total notifications in this section.
-      setCount(Number(result.total ?? result.unreadCount ?? 0));
+      setTotalCount(Number(result.total ?? result.unreadCount ?? 0));
     } catch (error) {
       /* not logged in / network - keep the bell quiet */
     }
@@ -60,6 +65,18 @@ const CustomerNotificationBell = ({ category = "retail", className = "", iconSiz
       window.removeEventListener("focus", onFocus);
     };
   }, [category, fetchNotifications, getToken]);
+
+  // Bell open -> everything in the list is "seen" (badge 0), also for ones arriving while open.
+  React.useEffect(() => {
+    if (open) setSeenAt(markNotificationsSeen(seenScope, getToken(), notifications));
+  }, [open, notifications, seenScope, getToken]);
+  React.useEffect(() => {
+    const onSeen = (e) => {
+      if (e?.detail?.scope === seenScope) setSeenAt(Number(e.detail.seenAt) || 0);
+    };
+    window.addEventListener(NOTIFICATION_SEEN_EVENT, onSeen);
+    return () => window.removeEventListener(NOTIFICATION_SEEN_EVENT, onSeen);
+  }, [seenScope]);
 
   // Close when clicking outside.
   React.useEffect(() => {

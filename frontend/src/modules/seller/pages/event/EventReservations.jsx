@@ -48,7 +48,7 @@ const getEventDetailRows = (info = {}) => {
             ['Couple Names', info?.coupleNames || info?.primaryContactName],
             ['Marriage Anniversary Date', fmtDate(info?.anniversaryDate)],
         ] : [
-            ['Primary Contact', info?.primaryContactName || info?.name],
+            ['Event Person Name', info?.primaryContactName || info?.name],
             ['Gender', cap(info?.gender)],
             ['Date of Birth', fmtDate(info?.dateOfBirth)],
         ]),
@@ -77,6 +77,10 @@ const getSecondAmount = (res) => {
             const onlinePaid = Math.max(0, (Number(res?.amountPaid) || 0) - codCollected);
             const cash = codCollected > 0 ? codCollected : Math.max(0, total - onlinePaid);
             return { label: 'COD Collected (Cash)', value: cash, isCod: true };
+        }
+        // Advance already paid online, only the remaining balance is in cash.
+        if ((Number(res?.amountPaid) || 0) > codCollected) {
+            return { label: 'Advance Paid · Online', value: (Number(res?.amountPaid) || 0) - codCollected, isCod: false };
         }
         // Not fully paid yet: advance to take in cash (same advance as online).
         return { label: `Advance Amount (${pct}%) · Cash`, value: advance, isCod: true };
@@ -149,7 +153,7 @@ const getEventEndIST = (res) => {
 // multiple dates -> the latest date's start.
 const getEventStartIST = (res) => {
     const toMinutes = (value) => {
-        const m = String(value || '').trim().match(/^(d{1,2})(?::(d{2}))?s*(AM|PM)?$/i);
+        const m = String(value || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
         if (!m) return null;
         let h = Number(m[1]);
         const min = Number(m[2] || 0);
@@ -160,7 +164,7 @@ const getEventStartIST = (res) => {
     const toDateStr = (value) => {
         if (!value) return '';
         const text = String(value);
-        if (/^d{4}-d{2}-d{2}/.test(text)) return text.slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
         const d = new Date(value);
         return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
     };
@@ -322,9 +326,10 @@ const EventReservations = () => {
                 ...(saved.codAmountCollected !== undefined ? { codAmountCollected: saved.codAmountCollected } : {}),
                 ...(saved.overallStatus ? { overallStatus: saved.overallStatus } : {}),
             };
-            setReservations(prev => prev.map(r => r._id === id ? { ...r, ...patch } : r));
+            // Completed booking stays COMPLETED after saving COD paid.
+            setReservations(prev => prev.map(r => r._id === id ? { ...r, ...patch, status: r.status === 'completed' ? 'completed' : patch.status } : r));
             if (selectedRes?._id === id) {
-                setSelectedRes(prev => ({ ...prev, ...patch }));
+                setSelectedRes(prev => ({ ...prev, ...patch, status: prev?.status === 'completed' ? 'completed' : patch.status }));
             }
         } catch (error) {
             console.error('Failed to confirm COD payment:', error);
@@ -549,8 +554,23 @@ const EventReservations = () => {
                                                 </span>
                                             </div>
 
-                                            {/* Save Button for COD confirmation */}
-                                            {paymentBadge.isPendingCOD && (
+                                            {/* Save Advance Paid (COD) - same as inside the details popup */}
+                                            {paymentBadge.isPendingCOD && getPaidBreakdown(res).paid <= 0 && getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt && (
+                                                <button
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleConfirmCOD(res._id, 'advance');
+                                                    }}
+                                                    disabled={loadingResId === res._id}
+                                                    className="px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
+                                                >
+                                                    <HiOutlineCheck className="w-3.5 h-3.5" />
+                                                    Save Advance Paid (₹{getSecondAmount(res).value.toLocaleString('en-IN')} Cash)
+                                                </button>
+                                            )}
+
+                                            {/* Save COD Paid - COD only, after "Mark as Completed" */}
+                                            {paymentBadge.isPendingCOD && res.status === 'completed' && (
                                                 <button
                                                     onClick={(e) => {
                                                         e.stopPropagation();
@@ -621,7 +641,7 @@ const EventReservations = () => {
                 }}
             >
                 {selectedRes && (
-                    <div className="p-4 sm:p-6 overflow-y-auto max-h-[85vh]">
+                    <div data-lenis-prevent className="p-4 sm:p-6 overflow-y-auto max-h-[85vh]">
                         <div className="flex justify-between items-start mb-4 sm:mb-6 gap-2">
                             <div className="min-w-0 flex-1">
                                 <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-100 mb-1 inline-block">
@@ -704,7 +724,7 @@ const EventReservations = () => {
                                                 Save Advance Paid (₹{getSecondAmount(selectedRes).value.toLocaleString('en-IN')} Cash)
                                             </button>
                                         )}
-                                        {getPaymentBadge(selectedRes).isPendingCOD && (
+                                        {getPaymentBadge(selectedRes).isPendingCOD && selectedRes.status === 'completed' && (
                                             <button
                                                 onClick={() => handleConfirmCOD(selectedRes._id)}
                                                 disabled={loadingResId === selectedRes._id}

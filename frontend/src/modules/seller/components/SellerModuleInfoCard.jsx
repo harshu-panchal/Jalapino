@@ -287,7 +287,7 @@ const SellerModuleInfoCard = () => {
             Custom Event Settings & Form Fields
           </span>
           <div className="flex flex-wrap gap-2 pt-0.5">
-            {seller.primaryContactEnabled && <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">👤 Primary Contact</span>}
+            {seller.primaryContactEnabled && <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">👤 Event Person Name</span>}
             {seller.coupleContactEnabled && <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold bg-pink-50 text-pink-700 border border-pink-200">💑 Couple Contact</span>}
             {seller.corporateContactEnabled && <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">🏢 Corporate Contact</span>}
             {seller.noOfGuestsEnabled && <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[10px] font-bold bg-orange-50 text-orange-700 border border-orange-200">👥 No of Guests</span>}

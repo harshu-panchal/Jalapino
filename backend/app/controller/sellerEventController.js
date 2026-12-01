@@ -163,9 +163,10 @@ export const getEventReservations = async (req, res) => {
                 _id: booking._id,
                 bookingId: booking.bookingId,
                 eventType: booking.eventType,
+                // Top of the card/popup: the user (account) who made the booking, from DB.
                 customerInfo: {
-                    name: contactName,
-                    phone: contactPhone,
+                    name: booking.customer?.name || contactName,
+                    phone: booking.customer?.phone || contactPhone,
                     email: booking.customer?.email || ""
                 },
                 status: mappedStatus,
@@ -187,7 +188,7 @@ export const getEventReservations = async (req, res) => {
                 codAmountCollected: Number(booking.codAmountCollected) || 0,
                 overallStatus: booking.overallStatus || 'PENDING',
                 // Why the booking was closed automatically (another customer paid for the slot).
-                closedReason: sellerService?.sellerNotes === 'Slot booked by another customer (payment done).' ? sellerService.sellerNotes : '',
+                closedReason: ['Slot booked by another customer (payment done).', 'Payment not done within the booking buffer time. Please book again.'].includes(sellerService?.sellerNotes) ? sellerService.sellerNotes : '',
                 multipleEvents: booking.multipleEvents || [],
                 customerPreferences: customerPreferences,
                 sellerRating: booking.sellerRating || sellerService?.rating || 0,

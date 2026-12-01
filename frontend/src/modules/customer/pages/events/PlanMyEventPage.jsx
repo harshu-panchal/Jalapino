@@ -287,7 +287,7 @@ const SellerCard = ({ seller, activeCategory, eventParams, onSelect, bookings = 
 
                     return (
                         <span className="text-[11px] text-slate-500 font-medium">
-                            Cap: {minCap || 1} - {maxCap || '—'} guests
+                            Cap: {minCap || 1} - {maxCap || '—'}
                         </span>
                     );
                 })()}
@@ -1422,7 +1422,7 @@ const PlanMyEventPage = () => {
                                             {(eventInfo.bookingType === 'corporate' ? (relevantCats.some(c => c.corporateContactEnabled) || filteredSellers.some(s => s.corporateContactEnabled)) : eventInfo.bookingType === 'couple' ? (relevantCats.some(c => c.coupleContactEnabled) || filteredSellers.some(s => s.coupleContactEnabled)) : (relevantCats.some(c => c.primaryContactEnabled) || filteredSellers.some(s => s.primaryContactEnabled))) && (
                                                 <div className="flex flex-col gap-1">
                                                     <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                                                        {eventInfo.bookingType === 'corporate' ? '🏢 Company Name' : eventInfo.bookingType === 'couple' ? '💑 Couple Names' : '👤 Primary Contact'}
+                                                        {eventInfo.bookingType === 'corporate' ? '🏢 Company Name' : eventInfo.bookingType === 'couple' ? '💑 Couple Names' : '👤 Event Person Name'}
                                                     </label>
                                                     <input
                                                         type="text"
@@ -1578,13 +1578,10 @@ const PlanMyEventPage = () => {
                                                                     className="border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold bg-slate-50 text-slate-700 outline-none focus:ring-2 focus:ring-purple-400 placeholder:text-slate-300"
                                                                 />
                                                             ) : (
-                                                                <input
-                                                                    type="text"
-                                                                    value={eventInfo.sellerLocation}
-                                                                    onChange={e => handleEventInfoChange('sellerLocation', e.target.value)}
-                                                                    placeholder="Seller's city/area or shop address"
-                                                                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold bg-slate-50 text-slate-700 outline-none focus:ring-2 focus:ring-purple-400 placeholder:text-slate-300"
-                                                                />
+                                                                // Seller Location: no box - the selected seller's shop address (DB) is used.
+                                                                <p className="border border-purple-200 rounded-xl px-3 py-2 text-xs font-bold bg-purple-50 text-purple-700">
+                                                                    ✓ Service at Seller Location (seller's shop address)
+                                                                </p>
                                                             )}
                                                         </div>
                                                     );
@@ -1609,13 +1606,17 @@ const PlanMyEventPage = () => {
                                                         {hasSeller && (
                                                             <div className="flex flex-col gap-1">
                                                                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">📍 Seller Location</label>
-                                                                <input
-                                                                    type="text"
-                                                                    value={eventInfo.sellerLocation}
-                                                                    onChange={e => handleEventInfoChange('sellerLocation', e.target.value)}
-                                                                    placeholder="Seller's city/area"
-                                                                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold bg-slate-50 text-slate-700 outline-none focus:ring-2 focus:ring-purple-400 placeholder:text-slate-300"
-                                                                />
+                                                                {/* No box: only select. Seller's shop address (DB) is used everywhere. */}
+                                                                <label className="flex items-center gap-2 py-2 text-sm font-semibold text-slate-700 cursor-pointer select-none">
+                                                                    <input
+                                                                        type="radio"
+                                                                        checked={eventInfo.serviceLocationType === 'seller'}
+                                                                        onChange={() => {}}
+                                                                        onClick={() => handleEventInfoChange('serviceLocationType', eventInfo.serviceLocationType === 'seller' ? 'function' : 'seller')}
+                                                                        className="accent-purple-600 w-4 h-4"
+                                                                    />
+                                                                    🏢 Service at Seller Location
+                                                                </label>
                                                             </div>
                                                         )}
                                                     </>

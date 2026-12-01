@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { useLocation } from '../context/LocationContext';
 import { useCustomerMode } from '../context/CustomerModeContext';
 import CustomizationRequestsList from '../components/events/CustomizationRequestsList';
+import CustomerNotificationBell from '../components/shared/CustomerNotificationBell';
 
 // "Your Event Details" as [label, value] rows, ONLY for fields the customer filled
 // (same rows as the Plan Summary and Checkout).
@@ -30,7 +31,7 @@ const getEventDetailRows = (info = {}) => {
             ['Couple Names', info?.coupleNames || info?.primaryContactName],
             ['Marriage Anniversary Date', fmtDate(info?.anniversaryDate)],
         ] : [
-            ['Primary Contact', info?.primaryContactName || info?.name],
+            ['Event Person Name', info?.primaryContactName || info?.name],
             ['Gender', cap(info?.gender)],
             ['Date of Birth', fmtDate(info?.dateOfBirth)],
         ]),
@@ -103,6 +104,29 @@ const OrdersPage = () => {
         if (Number.isFinite(bookingPercentage) && bookingPercentage >= 0) return bookingPercentage;
         return Number(settings?.bookingControl?.advanceBookingLimitPercent ?? 20);
     };
+    // Booking ke saare hall/area (selectedShop + har hall wala variant) -> "HALL NO A, HALL NO B".
+    const getBookingShopLabel = (booking) => {
+        const labels = [];
+        const main = booking?.selectedShop?.uniqueCode || (booking?.selectedShop?.shopNo ? `Shop ${booking.selectedShop.shopNo}` : '');
+        if (main) labels.push(main);
+        (Array.isArray(booking?.selectedProducts) ? booking.selectedProducts : []).forEach(line => {
+            if (!String(line?.selectedVariant?.capacityType || '').toUpperCase().includes('SHOP')) return;
+            const code = String(line.uniqueCode || line.selectedVariant?.uniqueCode || '').trim();
+            if (code && !labels.some(l => l.toUpperCase() === code.toUpperCase())) labels.push(code);
+        });
+        return labels.join(', ');
+    };
+    // Remaining amount = total - what was really paid (same as "Balance Due" and the backend).
+    const getEventRemainingDue = (booking) => {
+        const total = Number(booking?.totalAmount || 0);
+        let paid = Number(booking?.amountPaid) || 0;
+        if (paid <= 0 && String(booking?.paymentStatus || '').toUpperCase() === 'ADVANCE_PAID') {
+            paid = Number(booking?.advancePaymentAmount) > 0
+                ? Number(booking.advancePaymentAmount)
+                : Math.round((total * getEventAdvancePercentage(booking)) / 100);
+        }
+        return Math.max(0, Math.round((total - paid) * 100) / 100);
+    };
     const { currentLocation, availableModules } = useLocation();
     const { toggleMode } = useCustomerMode();
 
@@ -119,6 +143,16 @@ const OrdersPage = () => {
             setActiveTab(queryTab);
         }
     }, [routerLocation.state, queryTab]);
+
+    // Keep ?tab= in the URL same as the selected tab (mobile bottom bar shows Retail / Plan My Event buttons from it).
+    useEffect(() => {
+        const params = new URLSearchParams(routerLocation.search);
+        if (activeTab && params.get('tab') !== activeTab) {
+            params.set('tab', activeTab);
+            navigate({ pathname: routerLocation.pathname, search: `?${params.toString()}` }, { replace: true });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab]);
 
     // Determine enabled tabs based on current location DB settings & platform settings
     const isRetailVisible = availableModules ? Boolean(availableModules.retailEnabled && settings?.platformControl?.retailEnabled !== false) : true;
@@ -439,7 +473,7 @@ const OrdersPage = () => {
             if (!rows.some(([label]) => label.endsWith('Location')) && address && !['Pending Address', 'Pending Location'].includes(address)) rows.push(['Location', address]);
             rows.forEach(([label, value]) => row(label, value));
             if (booking.selectedShop?.uniqueCode || booking.selectedShop?.shopNo) {
-                row('Shop / Area', `${booking.selectedShop.uniqueCode || `Shop ${booking.selectedShop.shopNo || ''}`}${booking.selectedShop.bookingType ? ` (${booking.selectedShop.bookingType})` : ''}`);
+                row('Shop / Area', `${getBookingShopLabel(booking)}${booking.selectedShop.bookingType ? ` (${booking.selectedShop.bookingType})` : ''}`);
             }
             y += 2; line();
 
@@ -623,9 +657,7 @@ const OrdersPage = () => {
         try {
             toast.loading("Initiating Gateway...", { id: 'payment' });
             
-            const advanceLimit = getEventAdvancePercentage(booking);
-            const advanceAmount = Math.round((booking.totalAmount * advanceLimit) / 100);
-            const remainingAmount = booking.totalAmount - advanceAmount;
+            const remainingAmount = getEventRemainingDue(booking);
 
             const rzpRes = await customerApi.createRazorpayOrder(booking._id, { amount: remainingAmount });
             
@@ -669,6 +701,18 @@ const OrdersPage = () => {
             toast.dismiss('payment');
         } catch (error) {
             toast.error(error.message || "Failed to initiate payment", { id: 'payment' });
+        }
+    };
+
+    // Remaining balance in cash: booking becomes COD, seller collects cash and marks "Save COD Paid".
+    const handleRemainingCOD = async (booking) => {
+        toast.loading("Updating payment method...", { id: 'payment' });
+        try {
+            await customerApi.updateEventBooking(booking._id, { paymentMode: 'COD' });
+            toast.success("Remaining amount will be paid in cash to the seller.", { id: 'payment' });
+            setEventBookings(prev => prev.map(b => b._id === booking._id ? { ...b, paymentMode: 'COD' } : b));
+        } catch (error) {
+            toast.error(error?.response?.data?.message || "Failed to update payment method.", { id: 'payment' });
         }
     };
 
@@ -746,6 +790,13 @@ const OrdersPage = () => {
                     <ChevronLeft size={22} className="text-white" />
                 </button>
                 <h1 className="text-xl font-bold text-white tracking-tight font-['Inter']">My Orders</h1>
+                {/* Web only: Retail tab -> retail notifications, Events tab -> Plan My Event notifications */}
+                <div className="hidden md:flex ml-auto items-center">
+                    <CustomerNotificationBell
+                        key={activeTab === 'events' ? 'event' : 'retail'}
+                        category={activeTab === 'events' ? 'event' : 'retail'}
+                    />
+                </div>
             </div>
 
             <div className="flex bg-white px-4 pt-2 border-b border-slate-100 mb-4 shadow-sm sticky top-[64px] z-20">
@@ -1018,7 +1069,9 @@ const OrdersPage = () => {
                                 </div>
                                 <div className="flex flex-col items-end gap-1 shrink-0">
                                     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase shrink-0 ${booking.overallStatus === 'CANCELLED' ? 'bg-rose-50 text-rose-700 border-rose-100' : 'bg-purple-50 text-purple-700 border-purple-100'}`}>
-                                        {booking.overallStatus || booking.status}
+                                        {booking.overallStatus === 'CANCELLED' && (booking.services || []).some(s => s?.sellerNotes === 'Payment not done within the booking buffer time. Please book again.')
+                                            ? 'REJECTED'
+                                            : (booking.overallStatus || booking.status)}
                                     </span>
                                     {/* Booking date & time (same as the seller's reservation card) */}
                                     {booking.createdAt && !isNaN(new Date(booking.createdAt).getTime()) && (
@@ -1065,7 +1118,7 @@ const OrdersPage = () => {
                                 <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-purple-200 bg-purple-50 p-3 text-xs">
                                     <span className="font-black text-purple-900">📍 Selected Shop / Area</span>
                                     <span className="font-extrabold text-purple-700">
-                                        {booking.selectedShop.uniqueCode || `Shop ${booking.selectedShop.shopNo || ''}`} {booking.selectedShop.bookingType ? `(${booking.selectedShop.bookingType})` : ''}
+                                        {getBookingShopLabel(booking)} {booking.selectedShop.bookingType ? `(${booking.selectedShop.bookingType})` : ''}
                                     </span>
                                 </div>
                             )}
@@ -1112,7 +1165,10 @@ const OrdersPage = () => {
                                     {(booking.services || []).map((service, idx) => (
                                         <div key={idx} className="bg-slate-50 p-3 rounded-xl border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                             <div>
-                                                <p className="text-sm font-bold text-slate-800">{service.category?.name || 'Category'}</p>
+                                                {(service.seller?.shopName || service.seller?.businessName) && (
+                                                    <p className="text-sm font-bold text-slate-800">Company Name: {service.seller?.shopName || service.seller?.businessName}</p>
+                                                )}
+                                                <p className={(service.seller?.shopName || service.seller?.businessName) ? "text-[11px] text-slate-500" : "text-sm font-bold text-slate-800"}>Category Name: {service.category?.name || 'Category'}</p>
                                                 <p className="text-[11px] text-slate-500">Provider: {service.seller?.name || service.seller?.businessName || 'Assigned Seller'}</p>
                                             </div>
                                             <div className="flex items-center gap-2">
@@ -1174,11 +1230,17 @@ const OrdersPage = () => {
                                     const paid = Math.min(total, cod + online);
                                     const balance = Math.max(0, total - paid);
                                     // COD booked, nothing paid yet: advance to give in cash (same advance as online).
-                                    const advancePct = Number(booking.advancePaymentPercentage) > 0 ? Number(booking.advancePaymentPercentage) : 30;
-                                    const codAdvance = Number(booking.advancePaymentAmount) > 0 ? Number(booking.advancePaymentAmount) : Math.round((total * advancePct) / 100);
-                                    const showCodAdvance = mode === 'COD' && paid <= 0 && codAdvance > 0 && codAdvance < total && booking.overallStatus !== 'PAYMENT_PENDING';
+                                    // Payment se pehle (PAYMENT_PENDING) wahi advance jo "Pay ₹X Online" button par hai.
+                                    const isPaymentPending = booking.overallStatus === 'PAYMENT_PENDING';
+                                    const advancePct = isPaymentPending ? getEventAdvancePercentage(booking) : (Number(booking.advancePaymentPercentage) > 0 ? Number(booking.advancePaymentPercentage) : 30);
+                                    const codAdvance = isPaymentPending
+                                        ? Math.round((total * advancePct) / 100)
+                                        : (Number(booking.advancePaymentAmount) > 0 ? Number(booking.advancePaymentAmount) : Math.round((total * advancePct) / 100));
+                                    // Advance row same as seller's Event Reservation ("Advance Amount (30%) · Cash" / "Advance Amount (30%)").
+                                    const showCodAdvance = codAdvance > 0 && codAdvance < total
+                                        && !(mode === 'COD' && (status === 'PAID' || online > 0));
                                     const rows = [
-                                        showCodAdvance && [`Advance to pay in Cash (${advancePct}%)`, codAdvance, 'text-purple-700'],
+                                        showCodAdvance && [mode === 'COD' ? `Advance Amount (${advancePct}%) · Cash` : `Advance Amount (${advancePct}%)`, codAdvance, mode === 'COD' ? 'text-amber-700' : 'text-purple-700'],
                                         online > 0 && ['Paid Online', online, 'text-purple-700'],
                                         cod > 0 && ['Paid in Cash (COD)', cod, 'text-emerald-700'],
                                         ['Total Paid', paid, 'text-slate-900'],
@@ -1215,6 +1277,13 @@ const OrdersPage = () => {
                                             Pay ₹{Math.round((booking.totalAmount * getEventAdvancePercentage(booking)) / 100).toLocaleString()} Online
                                         </button>
                                     )}
+                                </div>
+                            )}
+
+                            {/* Rejected automatically: payment not done within the seller's buffer time */}
+                            {booking.overallStatus === 'CANCELLED' && (booking.services || []).some(s => s?.sellerNotes === 'Payment not done within the booking buffer time. Please book again.') && (
+                                <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">
+                                    🚫 Payment not done within the booking buffer time, so this booking was rejected. Please book again.
                                 </div>
                             )}
 
@@ -1258,8 +1327,23 @@ const OrdersPage = () => {
                                             className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white py-2.5 rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-200 mb-1"
                                         >
                                             <CreditCard size={14} /> 
-                                            Pay Remaining ₹{(booking.totalAmount - Math.round((booking.totalAmount * getEventAdvancePercentage(booking)) / 100)).toLocaleString()} Online
+                                            Pay Remaining ₹{getEventRemainingDue(booking).toLocaleString('en-IN')} Online
                                         </button>
+                                    )}
+
+                                    {booking.paymentStatus === 'ADVANCE_PAID' && booking.overallStatus === 'COMPLETED' && Number(booking.amountPaid) > 0 && (
+                                        String(booking.paymentMode || '').toUpperCase() === 'COD' ? (
+                                            <div className="w-full text-center bg-amber-50 border border-amber-200 text-amber-800 py-2.5 rounded-xl text-xs font-bold mb-1">
+                                                Pay ₹{getEventRemainingDue(booking).toLocaleString('en-IN')} in Cash (COD) to the seller
+                                            </div>
+                                        ) : (
+                                            <button
+                                                onClick={() => handleRemainingCOD(booking)}
+                                                className="w-full flex items-center justify-center gap-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 py-2.5 rounded-xl text-xs font-bold transition-all mb-1"
+                                            >
+                                                Pay Remaining ₹{getEventRemainingDue(booking).toLocaleString('en-IN')} in Cash (COD)
+                                            </button>
+                                        )
                                     )}
 
                                     {booking.overallStatus === 'COMPLETED' && (
@@ -1574,6 +1658,52 @@ const OrdersPage = () => {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* Rate & Review Seller (completed event booking) - uses existing review states + handleSubmitReview */}
+            {reviewModalOpen && selectedReviewBooking && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+                    <form onSubmit={handleSubmitReview} className="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
+                        <div className="flex justify-between items-center p-4 border-b border-slate-100">
+                            <h3 className="font-bold text-slate-800 flex items-center gap-2"><Star size={18} className="fill-amber-400 text-amber-500" /> Rate & Review Seller</h3>
+                            <button type="button" onClick={() => { setReviewModalOpen(false); setSelectedReviewBooking(null); }} className="p-1 hover:bg-slate-100 rounded-full"><X size={20} className="text-slate-500" /></button>
+                        </div>
+                        <div className="p-4 space-y-4">
+                            <div className="flex items-center justify-center gap-2" onMouseLeave={() => setReviewHoverRating(0)}>
+                                {[1, 2, 3, 4, 5].map((n) => (
+                                    <button
+                                        key={n}
+                                        type="button"
+                                        onClick={() => setReviewRating(n)}
+                                        onMouseEnter={() => setReviewHoverRating(n)}
+                                        className="p-0.5"
+                                        aria-label={`${n} star`}
+                                    >
+                                        <Star size={30} className={(reviewHoverRating || reviewRating) >= n ? 'fill-amber-400 text-amber-500' : 'text-slate-300'} />
+                                    </button>
+                                ))}
+                            </div>
+                            <p className="text-center text-xs font-semibold text-slate-500">{reviewRating}/5 Stars</p>
+                            <div>
+                                <label className="block text-xs font-semibold text-slate-600 mb-1">Review</label>
+                                <textarea
+                                    value={reviewText}
+                                    onChange={(e) => setReviewText(e.target.value)}
+                                    placeholder="Share your experience..."
+                                    rows={3}
+                                    className="w-full text-sm p-2.5 border rounded-xl resize-none"
+                                />
+                            </div>
+                            <button
+                                type="submit"
+                                disabled={isSubmittingReview}
+                                className="w-full py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 disabled:opacity-60 text-white font-bold rounded-xl shadow-sm transition-colors"
+                            >
+                                {isSubmittingReview ? 'Submitting...' : 'Submit Review'}
+                            </button>
+                        </div>
+                    </form>
                 </div>
             )}
         </div>

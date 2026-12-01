@@ -19,12 +19,17 @@ import Card from "@/shared/components/ui/Card";
 
 import { useAuth } from "@core/context/AuthContext";
 import { deliveryApi } from "../services/deliveryApi";
+import { getNotificationSeenAt, markNotificationsSeen, countUnseenNotifications } from "@core/utils/notificationSeen";
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, token } = useAuth();
   const [isOnline, setIsOnline] = useState(user?.isOnline || false);
   const [unreadCount, setUnreadCount] = useState(0);
+  // Facebook-style: opening notifications from the bell clears the dot; only newer ones show it again.
+  const [notificationList, setNotificationList] = useState([]);
+  const [seenAt, setSeenAt] = useState(() => getNotificationSeenAt("delivery", token));
+  const bellCount = countUnseenNotifications(notificationList, seenAt, unreadCount);
   const [activeTab, setActiveTab] = useState("delivery"); // 'delivery' or 'return'
   const [availableOrders, setAvailableOrders] = useState([]);
   const [earnings, setEarnings] = useState({
@@ -61,6 +66,8 @@ const Dashboard = () => {
       const response = await deliveryApi.getNotifications();
       if (response.data.success && response.data.result) {
         setUnreadCount(response.data.result.unreadCount || 0);
+        const list = response.data.result.notifications || response.data.result.items || [];
+        setNotificationList(Array.isArray(list) ? list : []);
       }
     } catch (error) {
       console.error("Failed to fetch notifications");
@@ -147,13 +154,18 @@ const Dashboard = () => {
         </div>
         <div
           className="relative p-2.5 bg-gray-50 border border-gray-100 rounded-full hover:bg-gray-100 transition-colors cursor-pointer group"
-          onClick={() => navigate("/delivery/notifications")}>
+          onClick={() => {
+            setSeenAt(markNotificationsSeen("delivery", token, notificationList));
+            navigate("/delivery/notifications");
+          }}>
           <Bell
             size={20}
             className="text-gray-600 group-hover:text-primary transition-colors"
           />
-          {unreadCount > 0 && (
-            <span className="absolute top-2 right-2.5 w-2 h-2 bg-red-500 border-2 border-white rounded-full animate-pulse"></span>
+          {bellCount > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-rose-500 text-white text-[10px] font-bold leading-none rounded-full ring-2 ring-white shadow-sm">
+              {bellCount > 99 ? "99+" : bellCount}
+            </span>
           )}
         </div>
       </header>

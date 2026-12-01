@@ -195,6 +195,33 @@ const GeneralBookingForm = () => {
         return `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`;
     };
 
+    // Seller profile advance-booking buffer (same as Plan My Event / backend):
+    // closing 4 PM + buffer 1 hour -> this slot can be booked only till 3 PM.
+    const getAdvanceBufferMessage = () => {
+        const seller = activeVenue?.sellerId || venue?.sellerId;
+        if (!seller?.advanceBookingBufferEnabled || !bookingDate || !timeSlot) return '';
+        const buffer = Number(seller.advanceBookingBuffer) || 0;
+        if (buffer <= 0) return '';
+        const hrs = seller.advanceBookingBufferUnit === 'hours'
+            ? buffer
+            : buffer * 24 + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
+        const toMin = (t) => parseTimeToMinutes(String(t || '').replace(/^.*·\s*/, '').trim());
+        const parts = String(timeSlot).replace(/^.*·\s*/, '').split(' - ').map(p => p.trim()).filter(Boolean);
+        const openMin = toMin(seller.shopOpeningTime);
+        const closeMin = toMin(seller.shopClosingTime);
+        const timingOn = seller.shopTimingsEnabled && openMin !== null && closeMin !== null && openMin < closeMin;
+        const checkMin = timingOn
+            ? (parts.length > 1 ? toMin(parts[parts.length - 1]) : parts.length === 1 ? toMin(parts[0]) : closeMin)
+            : (parts.length ? toMin(parts[0]) : null);
+        const checkAt = new Date(`${bookingDate}T00:00:00`);
+        if (Number.isNaN(checkAt.getTime())) return '';
+        if (checkMin === null) checkAt.setHours(23, 59, 59, 999);
+        else checkAt.setHours(Math.floor(checkMin / 60), checkMin % 60, 0, 0);
+        if (checkAt.getTime() >= Date.now() + hrs * 60 * 60 * 1000) return '';
+        const label = checkMin === null ? 'closing time' : formatTime12h(checkMin);
+        return `Booking closed for this slot. Tickets can be booked only up to ${hrs} hour(s) before ${label}.`;
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (!bookingDate || !timeSlot) {
@@ -204,6 +231,11 @@ const GeneralBookingForm = () => {
         const shopClosedNow = getShopClosedNowMessage();
         if (shopClosedNow) {
             toast.error(shopClosedNow);
+            return;
+        }
+        const advanceBufferMsg = getAdvanceBufferMessage();
+        if (advanceBufferMsg) {
+            toast.error(advanceBufferMsg);
             return;
         }
 
@@ -528,6 +560,11 @@ const GeneralBookingForm = () => {
                                 {getShopClosedNowMessage() && (
                                     <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
                                         ⚠️ {getShopClosedNowMessage()}
+                                    </p>
+                                )}
+                                {!getShopClosedNowMessage() && getAdvanceBufferMessage() && (
+                                    <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
+                                        ⚠️ {getAdvanceBufferMessage()}
                                     </p>
                                 )}
                             </div>

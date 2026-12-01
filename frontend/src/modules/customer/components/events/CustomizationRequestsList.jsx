@@ -192,7 +192,10 @@ const CustomizationRequestsList = () => {
                         {r.status === 'QUOTED' && (
                             <div className="mt-3 flex flex-wrap gap-2">
                                 <button disabled={busy} onClick={() => respond(r, 'APPROVE')} className="px-4 py-2 rounded-xl bg-green-600 text-white text-xs font-bold disabled:opacity-50">Approve Quotation</button>
-                                <button disabled={busy} onClick={() => respond(r, 'REQUEST_REVISION')} className="px-4 py-2 rounded-xl border border-amber-300 bg-white text-amber-800 text-xs font-bold disabled:opacity-50">Request Revision</button>
+                                {/* Only when admin turned ON "Quote Revision" for this seller */}
+                                {r.seller?.quoteQuoteRevision && (
+                                    <button disabled={busy} onClick={() => respond(r, 'REQUEST_REVISION')} className="px-4 py-2 rounded-xl border border-amber-300 bg-white text-amber-800 text-xs font-bold disabled:opacity-50">Request Revision</button>
+                                )}
                             </div>
                         )}
 

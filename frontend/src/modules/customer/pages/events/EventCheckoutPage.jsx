@@ -81,7 +81,7 @@ const getEventDetailRows = (info = {}) => {
             ['Couple Names', info?.coupleNames || info?.primaryContactName],
             ['Marriage Anniversary Date', fmtDate(info?.anniversaryDate)],
         ] : [
-            ['Primary Contact', info?.primaryContactName || info?.name],
+            ['Event Person Name', info?.primaryContactName || info?.name],
             ['Gender', cap(info?.gender)],
             ['Date of Birth', fmtDate(info?.dateOfBirth)],
         ]),
@@ -292,7 +292,17 @@ const EventCheckoutPage = () => {
                                 <div className="flex justify-between items-center bg-purple-50 p-2.5 rounded-xl border border-purple-200">
                                     <span className="text-purple-900 font-bold text-xs">📍 Selected Shop/Area</span>
                                     <span className="font-extrabold text-purple-700 text-xs">
-                                        {selectedShop.uniqueCode || `Shop ${selectedShop.shopNo}`}
+                                        {(() => {
+                                            // Alag-alag hall wale variants select hon to sabhi hall dikhao (sirf pehla nahi).
+                                            const hallNames = [];
+                                            selectedProducts.forEach(p => {
+                                                const v = p.selectedVariant || p.variants?.[0];
+                                                if (!String(v?.capacityType || p?.capacityType || '').toUpperCase().includes('SHOP')) return;
+                                                const label = String(v?.uniqueCode || p?.uniqueCode || '').trim();
+                                                if (label && !hallNames.includes(label)) hallNames.push(label);
+                                            });
+                                            return hallNames.length > 1 ? hallNames.join(', ') : (selectedShop.uniqueCode || `Shop ${selectedShop.shopNo}`);
+                                        })()}
                                     </span>
                                 </div>
                             )}

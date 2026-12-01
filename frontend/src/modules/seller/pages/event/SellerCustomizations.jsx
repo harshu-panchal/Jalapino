@@ -47,7 +47,7 @@ const SellerCustomizations = () => {
 
     const replace = (updated) => {
         if (!updated?._id) return;
-        setItems(prev => prev.map(r => String(r._id) === String(updated._id) ? { ...r, ...updated, customer: r.customer } : r));
+        setItems(prev => prev.map(r => String(r._id) === String(updated._id) ? { ...r, ...updated, customer: r.customer, seller: r.seller } : r));
     };
 
     const run = async (r, fn, okMsg) => {
@@ -146,7 +146,14 @@ const SellerCustomizations = () => {
                                     </div>
                                 )}
 
-                                {canQuote && (
+                                {/* Admin "Seller Quotation" OFF -> no quotation form, only Reject */}
+                                {canQuote && !r.seller?.quoteSellerQuotation && (
+                                    <div className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2">
+                                        <p className="text-xs font-semibold text-slate-500">Seller Quotation is not enabled for your account by admin.</p>
+                                        <button disabled={busy} onClick={() => reject(r)} className="px-4 py-2 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold disabled:opacity-50 shrink-0">Reject</button>
+                                    </div>
+                                )}
+                                {canQuote && r.seller?.quoteSellerQuotation && (
                                     <div className="rounded-xl border border-slate-200 p-3 space-y-2">
                                         <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">{total > 0 ? 'Update final quotation' : 'Send final quotation'}</p>
                                         <input
@@ -169,7 +176,7 @@ const SellerCustomizations = () => {
                                 )}
 
                                 {r.status === 'APPROVED' && (
-                                    <p className="text-xs font-semibold text-purple-700">Customer approved your quotation. Waiting for the customer to pay (online or COD).</p>
+                                    <p className="text-xs font-semibold text-purple-700">{r.seller?.quoteCustomerApproval ? 'Customer approved your quotation. ' : 'Quotation sent. '}Waiting for the customer to pay (online or COD).</p>
                                 )}
 
                                 {r.status === 'CONFIRMED' && (

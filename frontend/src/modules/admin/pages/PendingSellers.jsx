@@ -1150,8 +1150,8 @@ const PendingSellers = () => {
                                                             <h6 className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Contact & Ticketing Options</h6>
                                                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                                 <PermissionToggle
-                                                                    label="Primary Contact"
-                                                                    description="Allow primary contact details collection"
+                                                                    label="Event Person Name"
+                                                                    description="Allow event person details collection"
                                                                     checked={permissions.primaryContactEnabled}
                                                                     activeColor="bg-blue-500" hoverColor="group-hover:text-blue-600"
                                                                     onChange={async (e) => {
@@ -1159,10 +1159,10 @@ const PendingSellers = () => {
                                                                         setPermissions(prev => ({ ...prev, primaryContactEnabled: checked }));
                                                                         try {
                                                                             await adminApi.updateSeller(viewingSeller.id, { primaryContactEnabled: checked });
-                                                                            toast.success('Primary contact permission updated');
+                                                                            toast.success('Event person name permission updated');
                                                                             setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, primaryContactEnabled: checked } : seller));
                                                                         } catch (err) {
-                                                                            toast.error('Failed to update primary contact permission');
+                                                                            toast.error('Failed to update event person name permission');
                                                                             setPermissions(prev => ({ ...prev, primaryContactEnabled: !checked }));
                                                                         }
                                                                     }}

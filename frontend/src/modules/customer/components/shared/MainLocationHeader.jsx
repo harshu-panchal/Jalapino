@@ -829,7 +829,7 @@ const MainLocationHeader = ({
                     type="button"
                     aria-label="Profile"
                     whileTap={{ scale: 0.9 }}
-                    onClick={() => navigate("/profile")}
+                    onClick={() => navigate("/profile?mode=event")}
                     className="transition-all text-white hover:opacity-80"
                   >
                     <AccountCircleOutlinedIcon sx={{ fontSize: 22 }} />
@@ -874,7 +874,7 @@ const MainLocationHeader = ({
                     type="button"
                     aria-label="Profile"
                     whileTap={{ scale: 0.9 }}
-                    onClick={() => navigate("/profile")}
+                    onClick={() => navigate("/profile?mode=event")}
                     className="flex items-center transition-all text-white hover:opacity-80"
                   >
                     <AccountCircleOutlinedIcon sx={{ fontSize: 24 }} />

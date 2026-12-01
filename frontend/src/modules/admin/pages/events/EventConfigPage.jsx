@@ -582,7 +582,7 @@ const EventConfigPage = () => {
                             
                             <h4 className="text-sm font-bold text-slate-700 mt-4 mb-2">Contact Options</h4>
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                                <FormControlLabel control={<Switch checked={catForm.primaryContactEnabled} onChange={e => setCatForm({...catForm, primaryContactEnabled: e.target.checked})} color="primary" />} label={<span className="text-sm font-medium">Primary Contact</span>} />
+                                <FormControlLabel control={<Switch checked={catForm.primaryContactEnabled} onChange={e => setCatForm({...catForm, primaryContactEnabled: e.target.checked})} color="primary" />} label={<span className="text-sm font-medium">Event Person Name</span>} />
                                 <FormControlLabel control={<Switch checked={catForm.coupleContactEnabled} onChange={e => setCatForm({...catForm, coupleContactEnabled: e.target.checked})} color="primary" />} label={<span className="text-sm font-medium">Couple Contact</span>} />
                                 <FormControlLabel control={<Switch checked={catForm.corporateContactEnabled} onChange={e => setCatForm({...catForm, corporateContactEnabled: e.target.checked})} color="primary" />} label={<span className="text-sm font-medium">Corporate Contact</span>} />
                             </div>

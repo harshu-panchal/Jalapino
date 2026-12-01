@@ -269,10 +269,17 @@ export const getNotifications = async (req, res) => {
     // Optional: ?category=event (Plan My Event bookings) or ?category=retail (everything else).
     const category = String(req.query?.category || "").trim().toLowerCase();
     const EVENT_TYPE_RE = /^(NEW_)?EVENT_/;
+    // Event ticket check-in / venue visit notifications are saved with type "alert",
+    // so also treat them as Plan My Event (not retail).
+    const EVENT_MATCH = [
+      { type: EVENT_TYPE_RE },
+      { "data.ticketId": { $exists: true } },
+      { "data.visitRequestId": { $exists: true } },
+    ];
     const categoryFilter = category === "event"
-      ? { type: EVENT_TYPE_RE }
+      ? { $and: [{ $or: EVENT_MATCH }] }
       : category === "retail"
-        ? { type: { $not: EVENT_TYPE_RE } }
+        ? { $and: [{ $nor: EVENT_MATCH }] }
         : {};
     Object.assign(query, categoryFilter);
 

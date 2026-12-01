@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 
 import { useSettings } from '@core/context/SettingsContext';
 import { onNotificationNew } from '@core/services/orderSocket';
+import { getNotificationSeenAt, markNotificationsSeen, countUnseenNotifications } from '@core/utils/notificationSeen';
 
 const Topbar = ({ onMenuClick }) => {
     const { user, logout, role, token } = useAuth();
@@ -36,6 +37,15 @@ const Topbar = ({ onMenuClick }) => {
 
     const isSeller = location.pathname.startsWith('/seller');
     const isAdmin = location.pathname.startsWith('/admin');
+
+    // Seller / admin bell: Facebook-style - opening the bell clears the badge, only newer ones count after.
+    const seenScope = isSeller ? 'seller' : isAdmin ? 'admin' : '';
+    const [panelSeenAt, setPanelSeenAt] = React.useState(() => (seenScope ? getNotificationSeenAt(seenScope, token) : 0));
+    React.useEffect(() => { if (seenScope) setPanelSeenAt(getNotificationSeenAt(seenScope, token)); }, [seenScope, token]);
+    React.useEffect(() => {
+        if (seenScope && showNotifications) setPanelSeenAt(markNotificationsSeen(seenScope, token, notifications));
+    }, [seenScope, showNotifications, notifications, token]);
+    const badgeCount = seenScope ? countUnseenNotifications(notifications, panelSeenAt, unreadCount) : unreadCount;
 
     const handleSearchSubmit = (e) => {
         e?.preventDefault();
@@ -280,9 +290,9 @@ const Topbar = ({ onMenuClick }) => {
                         )}
                     >
                         <HiOutlineBell className="h-5 w-5" />
-                        {unreadCount > 0 && (
+                        {badgeCount > 0 && (
                             <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-rose-500 text-white text-[10px] font-bold leading-none rounded-full ring-2 ring-white shadow-sm">
-                                {unreadCount > 99 ? '99+' : unreadCount}
+                                {badgeCount > 99 ? '99+' : badgeCount}
                             </span>
                         )}
                     </button>

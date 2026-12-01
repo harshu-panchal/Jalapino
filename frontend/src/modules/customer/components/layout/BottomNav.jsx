@@ -10,8 +10,15 @@ const navItems = [
     { label: 'Home', icon: Home, path: '/' },
     { label: 'Category', icon: LayoutGrid, path: '/categories' },
     { label: 'Reels', icon: Clapperboard, path: '/reels' },
-    { label: 'Orders', icon: ShoppingBag, path: '/orders' },
+    { label: 'Orders', icon: ShoppingBag, path: '/orders?tab=retail' },
     { label: 'Profile', icon: User, path: '/profile' },
+];
+
+// Orders page on the "Events" tab -> Plan My Event bottom bar (Home / Orders / Alerts / Profile).
+const eventNavItems = [
+    { label: 'Home', icon: Home, path: '/plan-my-event' },
+    { label: 'Orders', icon: ShoppingBag, path: '/orders?tab=events' },
+    { label: 'Profile', icon: User, path: '/profile?mode=event' },
 ];
 
 const BottomNav = () => {
@@ -21,7 +28,15 @@ const BottomNav = () => {
     // Bell only for a logged-in customer (otherwise no empty gap between Orders and Profile).
     const isCustomerLoggedIn = Boolean(getStoredAuthToken(STORAGE_KEYS.AUTH_CUSTOMER));
     
-    const filteredNavItems = navItems.filter(item => {
+    // Orders page -> bar follows the selected tab (Events = Plan My Event, otherwise Retail).
+    // Profile opened from the Plan My Event bar (?mode=event) keeps the Plan My Event bar too.
+    const searchParams = new URLSearchParams(location.search);
+    const cleanPath = location.pathname.replace(/\/$/, '');
+    const ordersTab = searchParams.get('tab') || location.state?.tab;
+    const isEventOrders = (cleanPath === '/orders' && ordersTab === 'events')
+        || (cleanPath === '/profile' && searchParams.get('mode') === 'event');
+
+    const filteredNavItems = isEventOrders ? eventNavItems : navItems.filter(item => {
         if (isPlanMyEventActive && item.label === 'Reels') return false;
         return true;
     });
@@ -34,14 +49,16 @@ const BottomNav = () => {
             )}
         >
             {filteredNavItems.map((item) => {
-                const isActive = location.pathname === item.path ||
-                    (item.path !== '/' && location.pathname.startsWith(item.path));
+                const itemPath = item.path.split('?')[0];
+                const isActive = location.pathname === itemPath ||
+                    (itemPath !== '/' && location.pathname.startsWith(itemPath));
 
-                // Retail: notifications sit between Orders and Profile.
+                // Notifications sit between Orders and Profile (Plan My Event bar -> event notifications).
+                const bellCategory = isEventOrders ? 'event' : 'retail';
                 const bellBeforeProfile = isCustomerLoggedIn && !isPlanMyEventActive && item.label === 'Profile' ? (
-                    <div key="retail-notifications" className="flex-1 h-full">
+                    <div key={`${bellCategory}-notifications`} className="flex-1 h-full">
                         <CustomerNotificationBell
-                            category="retail"
+                            category={bellCategory}
                             variant="bottomnav"
                             className="w-full h-full"
                             inactiveClassName={isReelsPage ? "text-slate-600" : "text-gray-400"}
