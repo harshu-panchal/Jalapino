@@ -142,7 +142,7 @@ const QuickCategorySlider = ({ categories, onCategoryClick }) => {
               <div
                 key={cat.id}
                 onClick={() => isStuck && onCategoryClick(cat.id)}
-                className="flex flex-col items-center justify-center cursor-pointer group/item transition-all duration-150 py-3 border-b-2 border-transparent hover:border-primary"
+                className="flex flex-col items-center justify-center cursor-pointer group/item transition-all duration-150 py-1.5 border-b-2 border-transparent hover:border-primary"
               >
                 <span className="text-slate-700 group-hover/item:text-primary text-[13px] md:text-sm font-semibold whitespace-nowrap">
                   {cat.name}

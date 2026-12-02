@@ -18,6 +18,7 @@ import EventIcon from '@mui/icons-material/Event';
 import { customerApi } from '../../services/customerApi';
 import { toast } from 'sonner';
 import { ArrowLeft, Heart, ShoppingBag, Clock, Search, Star, MessageSquare } from 'lucide-react';
+import { getColorName } from '@/shared/utils/colorName';
 
 const resolveProductImageUrl = (path) => (
     typeof path === 'string' && path.startsWith('data:') ? path : resolveImageUrl(path)
@@ -654,6 +655,16 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const [productVariantUsageByDate, setProductVariantUsageByDate] = useState({});
     const [shopUsageBySlot, setShopUsageBySlot] = useState({});
     const [selectedAddOns, setSelectedAddOns] = useState({});
+
+    // From a Plan My Event reel "Details": open that product's popup (same as clicking the product).
+    useEffect(() => {
+        const wantId = currentState.openProductId;
+        if (!wantId || products.length === 0) return;
+        const target = products.find(p => String(p._id) === String(wantId));
+        if (target) openProductGallery(target);
+        if (typeof currentState.clearOpenProductId === 'function') currentState.clearOpenProductId();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentState.openProductId, products]);
 
     const openProductGallery = (product) => {
         const imagesSet = new Set();
@@ -2405,7 +2416,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${isColorSelected ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-slate-200 bg-white text-slate-600 hover:border-purple-300'}`}
                                                                     >
                                                                         <span className="h-3.5 w-3.5 rounded-full border border-slate-200" style={{ backgroundColor: color }} />
-                                                                        {color}
+                                                                        <span title={color}>{getColorName(color)}</span>
                                                                     </button>
                                                                 );
                                                             })}
@@ -2973,7 +2984,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     const timeVal = activeTime || eventData?.time || (activeMultipleDates?.[0]?.time) || '';
                                     const remarksVal = activeRemarks || eventData?.remarks || (activeMultipleDates?.[0]?.remarks) || '';
                                     if (!dateVal && !timeVal) return null;
-                                    const dateText = /^d{4}-d{2}-d{2}/.test(String(dateVal))
+                                    const dateText = /^\d{4}-\d{2}-\d{2}/.test(String(dateVal))
                                         ? new Date(`${String(dateVal).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
                                         : dateVal;
                                     return (
@@ -3063,8 +3074,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         <span className="flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-600 mt-0.5">
                                                             🎨 Colors:
                                                             {product.selectedColors.map((c) => (
-                                                                <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
-                                                                    <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                                <span key={c} title={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                                    <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{getColorName(c)}
                                                                 </span>
                                                             ))}
                                                         </span>
@@ -3100,7 +3111,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     );
                                 })}
                                 <div className="flex justify-between border-t border-purple-100 pt-3 font-bold text-slate-800">
-                                    <span>Selected Products</span><span>{selectedProducts.filter(p => !p.tickets || p.tickets.length === 0).reduce((total, product) => total + (Number(product.quantity) || 0), 0)} items · ₹{selectedProductsSubtotal.toLocaleString('en-IN')}</span>
+                                    <span>Selected Products</span><span>{selectedProducts.filter(p => !p.tickets || p.tickets.length === 0).reduce((total, product) => total + (Number(product.quantity) || 0), 0)} items · Total Amount = ₹{selectedProductsSubtotal.toLocaleString('en-IN')}</span>
                                 </div>
                                 <p className="text-right text-[10px] font-medium text-slate-400 -mt-1">Inclusive of all taxes</p>
                                 {selectedSeller?.advanceBookingEnabled && Number(selectedSeller?.advancePaymentPercentage) > 0 && selectedProductsSubtotal > 0 && (
@@ -3373,6 +3384,21 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             <span className="text-xs text-slate-400 font-bold uppercase tracking-wider mt-0.5 block">
                                                                 {imagePreview.product.weight}
                                                             </span>
+                                                        )}
+                                                        {/* Watch Video -> this product's Plan My Event reel (retail reels unchanged) */}
+                                                        {imagePreview.product?.videoUrl && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    const pid = String(imagePreview.product._id || imagePreview.product.id || '');
+                                                                    const sid = String(selectedSeller?._id || imagePreview.product.sellerId?._id || imagePreview.product.sellerId || '');
+                                                                    setImagePreview(null);
+                                                                    navigate(`/reels?type=retail&module=plan_my_event${sid ? `&sellerId=${encodeURIComponent(sid)}` : ''}&productId=${encodeURIComponent(pid)}`);
+                                                                }}
+                                                                className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 text-purple-700 hover:bg-purple-100 text-[10px] font-black uppercase tracking-wider rounded-xl transition-all border border-purple-200"
+                                                            >
+                                                                ▶ Watch Video
+                                                            </button>
                                                         )}
                                                     </div>
 

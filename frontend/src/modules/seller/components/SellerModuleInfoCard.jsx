@@ -68,7 +68,8 @@ const SellerModuleInfoCard = () => {
     )
   );
 
-  const isEventSeller = Boolean(seller.planMyEventEnabled || seller.isEventSeller);
+  // Same rule as the seller menu: admin "Plan My Event" toggle only.
+  const isEventSeller = Boolean(seller.planMyEventEnabled === true || (seller.planMyEventEnabled == null && seller.isEventSeller === true));
 
   // Build categorized badge list
   const categorizedBadges = [];
@@ -229,35 +230,7 @@ const SellerModuleInfoCard = () => {
         </div>
       </div>
 
-      {/* Admin Remarks & Terms Banner */}
-      {(seller.adminRemark || seller.adminTerms || seller.rejectionReason) && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 space-y-2 mt-3">
-          <div className="flex items-center gap-2 text-amber-900 font-bold text-xs uppercase tracking-wider">
-            <span>📋 Admin Instructions & Terms</span>
-          </div>
-
-          {seller.rejectionReason && (
-            <div className="text-xs text-rose-800 bg-rose-50 border border-rose-200 p-2.5 rounded-lg font-medium">
-              <span className="font-bold text-rose-900">Bounce Back / Revision Reason: </span>
-              {seller.rejectionReason}
-            </div>
-          )}
-
-          {seller.adminRemark && (
-            <div className="text-xs text-amber-900 font-medium">
-              <span className="font-bold">Admin Remark: </span>
-              <span className="whitespace-pre-wrap">{seller.adminRemark}</span>
-            </div>
-          )}
-
-          {seller.adminTerms && (
-            <div className="text-xs text-amber-900/90 font-medium border-t border-amber-200/60 pt-2 mt-2">
-              <span className="font-bold text-amber-950">Terms & Conditions: </span>
-              <span className="whitespace-pre-wrap">{seller.adminTerms}</span>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Admin Remarks & Terms are shown only on the Profile page (not on the dashboard). */}
 
       {/* Active Business Modules */}
       <div className="space-y-1.5">

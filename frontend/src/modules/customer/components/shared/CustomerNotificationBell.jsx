@@ -102,9 +102,15 @@ const CustomerNotificationBell = ({ category = "retail", className = "", iconSiz
   const getRoute = (notif) => {
     const data = notif?.data || {};
     if (isEventType(notif?.type || data.eventType)) {
+      // Customization / quotation notification -> that request in the Events tab.
+      if (data.requestId) {
+        return { path: `/orders?tab=events&customization=${encodeURIComponent(data.requestId)}`, state: { tab: "events" } };
+      }
       const bookingId = data.bookingId || "";
       return { path: `/orders?tab=events${bookingId ? `&bookingId=${encodeURIComponent(bookingId)}` : ""}`, state: { tab: "events" } };
     }
+    // Ticket booking (QR payment verified / not received) -> My Tickets.
+    if (data.ticketBookingId) return { path: "/profile/tickets" };
     if (data.link) {
       try {
         const url = new URL(String(data.link), window.location.origin);

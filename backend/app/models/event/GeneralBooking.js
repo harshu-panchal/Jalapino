@@ -54,6 +54,9 @@ const generalBookingSchema = new mongoose.Schema(
       default: 'Pending',
       index: true,
     },
+    // Physical / QR payment: UTR / transaction ID the customer entered after paying
+    // the seller's QR. Seller verifies it (Received -> Confirmed, Not Received -> Cancelled).
+    physicalPaymentRef: { type: String, trim: true },
     bookingStatus: {
       type: String,
       enum: ['Pending', 'Confirmed', 'Cancelled', 'Completed'],

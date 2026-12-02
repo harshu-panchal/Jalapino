@@ -199,7 +199,11 @@ const Topbar = ({ onMenuClick }) => {
                 if ((isSeller && path.startsWith('/seller')) || (isAdmin && path.startsWith('/admin'))) return path;
             } catch (e) { /* bad link -> fallbacks below */ }
         }
-        if (data.orderId) return isSeller ? '/seller/orders' : `/admin/orders/view/${encodeURIComponent(data.orderId)}`;
+        // Ticket QR payment to verify -> Event Dashboard opens that ticket booking.
+        if (isSeller && data.kind === 'TICKET_QR_VERIFY' && data.ticketBookingId) return `/seller?ticket=${encodeURIComponent(data.ticketBookingId)}`;
+        // Physical visit request notification -> seller's Visit Requests page.
+        if (isSeller && data.visitRequestId) return '/seller/visit-requests';
+        if (data.orderId) return isSeller ? `/seller/orders?orderId=${encodeURIComponent(data.orderId)}` : `/admin/orders/view/${encodeURIComponent(data.orderId)}`;
         return null;
     };
 

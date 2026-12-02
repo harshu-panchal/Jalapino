@@ -17,7 +17,7 @@ import { useAuth } from '@core/context/AuthContext';
 const BottomNav = ({ navItems }) => {
     const { role, user } = useAuth();
     // Event seller (no retail): 'Orders' opens Reservations (event bookings), same rule as the seller panel.
-    const isEventOnlySeller = (user?.isEventSeller === true || user?.planMyEventEnabled === true) && !user?.retailEnabled;
+    const isEventOnlySeller = (user?.planMyEventEnabled === true || (user?.planMyEventEnabled == null && user?.isEventSeller === true)) && !user?.retailEnabled; // admin "Plan My Event" toggle
     const location = useLocation();
 
     // Define the primary bottom nav items based on user role

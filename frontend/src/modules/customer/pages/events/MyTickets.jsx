@@ -235,7 +235,15 @@ const MyTickets = () => {
 
                                 {/* QR Code Display Section */}
                                 <div className="p-6 bg-slate-50 border-t md:border-t-0 md:border-l border-slate-100 flex flex-col items-center justify-center min-w-[200px] shrink-0">
-                                    {['Confirmed', 'Pending'].includes(ticket.status) ? (
+                                    {ticket.status === 'Pending' && ticket.bookingId?.paymentMethod === 'Physical' ? (
+                                        // QR payment submitted, seller has not verified it yet -> no entry QR.
+                                        <div className="text-center py-6">
+                                            <span className="text-3xl">⏳</span>
+                                            <p className="text-xs font-black text-amber-600 uppercase mt-2">Payment Verification Pending</p>
+                                            <p className="text-[10px] text-slate-500 font-medium mt-1">UTR: {ticket.bookingId?.physicalPaymentRef || '-'}</p>
+                                            <p className="text-[10px] text-slate-400 font-medium mt-1">Your ticket QR will show after the seller verifies your QR payment.</p>
+                                        </div>
+                                    ) : ['Confirmed', 'Pending'].includes(ticket.status) ? (
                                         <>
                                             <div 
                                                 className="bg-white p-3 rounded-2xl shadow-sm border border-slate-100 cursor-pointer hover:scale-105 transition-transform"

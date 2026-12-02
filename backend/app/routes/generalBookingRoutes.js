@@ -10,7 +10,8 @@ import {
   cancelTicket,
   completeAddonService,
   reviewAddonService,
-  getVenueTicketCapacity
+  getVenueTicketCapacity,
+  verifyPhysicalPayment
 } from '../controller/event/generalBookingController.js';
 
 const router = express.Router();
@@ -27,6 +28,8 @@ router.put('/general-booking/bookings/:bookingId/addons/:addonId/review', verify
 // Seller Endpoints
 router.post('/seller/general-booking/scan', verifyToken, allowRoles('seller'), scanTicket);
 router.get('/seller/general-booking/bookings', verifyToken, allowRoles('seller'), getSellerGeneralBookings);
+// Seller verifies Physical / QR payment (Received / Not Received)
+router.put('/seller/general-booking/bookings/:bookingId/physical-payment', verifyToken, allowRoles('seller'), verifyPhysicalPayment);
 router.put('/seller/general-booking/bookings/:bookingId/addons/:addonId/complete', verifyToken, allowRoles('seller'), completeAddonService);
 
 export default router;

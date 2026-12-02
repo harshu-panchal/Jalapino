@@ -27,7 +27,7 @@ export const isEventBookingCalendarLocked = (booking) => {
     if (!booking || ['CANCELLED', 'REJECTED'].includes(booking.overallStatus)) return false;
     return (Number(booking.amountPaid) || 0) > 0
         || ['ADVANCE_PAID', 'PAID'].includes(booking.paymentStatus)
-        || (booking.paymentMode === 'COD' && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(booking.overallStatus));
+        || (['COD', 'PHYSICAL'].includes(booking.paymentMode) && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(booking.overallStatus));
 };
 
 export const getAdvanceBookingHours = (seller) => {

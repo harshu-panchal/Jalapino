@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Heart, ShoppingCart, Share2, ArrowLeft, Volume2, VolumeX, Eye, ArrowRight, Star, Search, X } from 'lucide-react';
+import { Heart, ShoppingCart, Share2, ArrowLeft, Volume2, VolumeX, Eye, ArrowRight, Star, Search, X, Store } from 'lucide-react';
+import axiosInstance from '@core/api/axios';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useProductDetail } from '../context/ProductDetailContext';
@@ -19,6 +20,32 @@ const getYouTubeId = (url) => {
 };
 
 const ReelItem = ({ product, isActive, activeIndex, index, isMuted, setIsMuted }) => {
+    // Plan My Event reels: show the seller name instead of "Add to Cart"; click opens the
+    // seller's page in Plan My Event (same way the header search / wishlist opens a seller).
+    const reelNavigate = useNavigate();
+    const reelRouterLocation = useLocation();
+    const isEventReel = new URLSearchParams(reelRouterLocation.search).get('module') === 'plan_my_event';
+    const reelSellerId = String(product?.sellerId?._id || product?.sellerId || '');
+    const reelSellerName = product?.sellerId?.shopName || product?.sellerId?.name || 'Seller';
+    const [openingSeller, setOpeningSeller] = useState(false);
+    const openReelSeller = async (openProduct = false) => {
+        if (!reelSellerId || openingSeller) return;
+        setOpeningSeller(true);
+        try {
+            const res = await axiosInstance.get('/events/sellers/search', { params: { q: reelSellerName } });
+            const list = Array.isArray(res.data?.result) ? res.data.result : [];
+            const seller = list.find((sel) => String(sel._id) === reelSellerId);
+            if (!seller || String(seller.isShopActive) === 'false') {
+                showToast('This seller is not available right now', 'error');
+                return;
+            }
+            reelNavigate('/plan-my-event', { state: { openSeller: seller, ...(openProduct ? { openProductId: String(product.id || product._id) } : {}) } });
+        } catch (error) {
+            showToast('Could not open this seller', 'error');
+        } finally {
+            setOpeningSeller(false);
+        }
+    };
     const { toggleWishlist: toggleWishlistGlobal, isInWishlist } = useWishlist();
     const { cart, addToCart, updateQuantity } = useCart();
     const { openProduct } = useProductDetail();
@@ -220,7 +247,15 @@ const ReelItem = ({ product, isActive, activeIndex, index, isMuted, setIsMuted }
                                 )}
                             </div>
 
-                            {quantity > 0 ? (
+                            {isEventReel ? (
+                                <button
+                                    onClick={() => openReelSeller(false)}
+                                    disabled={openingSeller}
+                                    className="h-10 px-5 bg-primary hover:bg-[var(--brand-400)] text-white text-xs font-black rounded-xl shadow-lg shadow-brand-500/20 active:scale-95 transition-all flex items-center gap-1.5 max-w-[220px] disabled:opacity-60"
+                                >
+                                    <Store size={14} className="shrink-0" /> <span className="truncate">{openingSeller ? 'Opening...' : reelSellerName}</span>
+                                </button>
+                            ) : quantity > 0 ? (
                                 <div className="flex items-center bg-primary text-white rounded-xl h-10 px-1.5 shadow-lg shadow-brand-500/20">
                                     <button
                                         onClick={() => updateQuantity(product.id || product._id, -1, variantKey)}
@@ -300,7 +335,7 @@ const ReelItem = ({ product, isActive, activeIndex, index, isMuted, setIsMuted }
                     {/* View Details */}
                     {!product.isLiveStream && (
                         <button
-                            onClick={() => openProduct(product)}
+                            onClick={() => (isEventReel ? openReelSeller(true) : openProduct(product))}
                             className="flex flex-col items-center gap-1.5 group cursor-pointer focus:outline-none"
                         >
                             <div className="w-12 h-12 rounded-full flex items-center justify-center transition-all bg-white/10 backdrop-blur-md border border-white/10 hover:bg-white/20 active:scale-90 text-white">

@@ -66,7 +66,7 @@ export const getEventDashboardStats = async (req, res) => {
         };
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
-        const [ticketTotal, ticketPending, ticketUpcoming, recentTicketsRaw] = await Promise.all([
+        const [ticketTotal, ticketPending, ticketUpcoming, recentTicketsRawLatest, pendingQrTickets] = await Promise.all([
             GeneralBooking.countDocuments(ticketQuery),
             GeneralBooking.countDocuments({ ...ticketQuery, bookingStatus: 'Pending' }),
             GeneralBooking.countDocuments({ ...ticketQuery, bookingStatus: 'Confirmed', bookingDate: { $gte: startOfToday } }),
@@ -76,7 +76,14 @@ export const getEventDashboardStats = async (req, res) => {
                 .populate('customerId', 'name phone')
                 .populate('venueId', 'name')
                 .lean(),
+            // QR payments waiting for the seller's verification: always listed.
+            GeneralBooking.find({ sellerId, paymentMethod: 'Physical', bookingStatus: 'Pending', paymentStatus: 'Pending' })
+                .sort({ createdAt: -1 })
+                .populate('customerId', 'name phone')
+                .populate('venueId', 'name')
+                .lean(),
         ]);
+        const recentTicketsRaw = [...pendingQrTickets, ...recentTicketsRawLatest.filter(t => !pendingQrTickets.some(p => String(p._id) === String(t._id)))];
         const ticketIdsByBooking = new Map();
         if (recentTicketsRaw.length > 0) {
             const memberTickets = await MemberTicket.find({ bookingId: { $in: recentTicketsRaw.map(t => t._id) } })
@@ -100,14 +107,20 @@ export const getEventDashboardStats = async (req, res) => {
             totalAmount: t.totalAmount,
             paymentMethod: t.paymentMethod,
             paymentStatus: t.paymentStatus,
+            physicalPaymentRef: t.physicalPaymentRef || '',
+            awaitingQrVerification: t.paymentMethod === 'Physical' && t.bookingStatus === 'Pending' && t.paymentStatus === 'Pending',
             ticketIds: ticketIdsByBooking.get(String(t._id)) || [],
             createdAt: t.createdAt
         }));
 
         // Events + tickets together, newest first.
-        const combinedRecent = [...recentRequests, ...recentTickets]
-            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-            .slice(0, 6);
+        const combinedRecent = [
+            // QR payments to verify stay on top (not cut by the "latest 6" limit).
+            ...recentTickets.filter(t => t.awaitingQrVerification),
+            ...[...recentRequests, ...recentTickets.filter(t => !t.awaitingQrVerification)]
+                .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+                .slice(0, 6),
+        ];
 
         const stats = {
             totalReservations: totalReservations + ticketTotal,
@@ -182,6 +195,7 @@ export const getEventReservations = async (req, res) => {
                 advancePaymentPercentage: advancePercentage,
                 paymentStatus: booking.paymentStatus || 'PENDING',
                 paymentMode: booking.paymentMode || 'COD',
+                physicalPaymentRef: booking.physicalPaymentRef || '',
                 // Money already received (verified online + COD cash) so the seller
                 // sees the correct COD amount to collect.
                 amountPaid: Number(booking.amountPaid) || 0,
@@ -272,10 +286,13 @@ export const updateReservationStatus = async (req, res) => {
                 booking.overallStatus = 'PAYMENT_PENDING';
                 try {
                     const { emitCustomerNotification } = await import('../modules/notifications/notification.service.js');
+                    // Name of the seller who approved (from DB) instead of "All providers".
+                    const approvedSeller = await import('../models/seller.js').then(m => m.default.findById(sellerId).select('shopName businessName name').lean()).catch(() => null);
+                    const approvedSellerName = approvedSeller?.shopName || approvedSeller?.businessName || approvedSeller?.name || 'The seller';
                     emitCustomerNotification('EVENT_BOOKING_APPROVED', {
                         userId: booking.customer,
                         bookingId: booking._id,
-                        message: `All providers have approved your booking! You can now proceed to payment.`
+                        message: `${approvedSellerName} has approved your booking! You can now proceed to payment.`
                     });
                 } catch (e) { console.log('Notification error', e) }
             } else if (newStatus === 'COMPLETED') {
@@ -393,6 +410,37 @@ export const updateReservationStatus = async (req, res) => {
 };
 
 // Confirm COD payment by seller
+// Physical / QR payment NOT found by the seller -> booking goes back to
+// "payment pending" so the customer can pay again (online / COD / QR).
+export const rejectPhysicalPayment = async (req, res) => {
+    try {
+        const sellerId = req.user.sellerId || req.user.id;
+        const booking = await EventBooking.findOne({ _id: req.params.id, "services.seller": sellerId });
+        if (!booking) return handleResponse(res, 404, 'Reservation not found');
+        if (booking.paymentMode !== 'PHYSICAL' || (Number(booking.amountPaid) || 0) > 0 || booking.overallStatus !== 'CONFIRMED') {
+            return handleResponse(res, 400, 'This booking is not waiting for QR payment verification.');
+        }
+        const utr = booking.physicalPaymentRef || '-';
+        booking.overallStatus = 'PAYMENT_PENDING';
+        booking.paymentMode = undefined;
+        booking.physicalPaymentRef = undefined;
+        await booking.save();
+        try {
+            const { emitCustomerNotification } = await import('../modules/notifications/notification.service.js');
+            emitCustomerNotification('EVENT_BOOKING_REMAINING_PAYMENT_DUE', {
+                userId: booking.customer,
+                bookingId: booking._id,
+                title: 'QR Payment Not Received',
+                message: `The seller could not find your QR payment (UTR: ${utr}) for booking ${booking.bookingId || ''}. Please complete the payment again in My Orders.`,
+            });
+        } catch (e) { console.error('QR not received notification error:', e); }
+        return handleResponse(res, 200, 'Marked as not received. Customer asked to pay again.', booking);
+    } catch (error) {
+        console.error('rejectPhysicalPayment error:', error);
+        return handleResponse(res, 500, 'Failed to update payment');
+    }
+};
+
 export const confirmCODPayment = async (req, res) => {
     try {
         const sellerId = req.user.sellerId || req.user.id;
@@ -450,7 +498,10 @@ export const confirmCODPayment = async (req, res) => {
                 emitCustomerNotification('EVENT_BOOKING_PAYMENT_CONFIRMED', {
                     userId: booking.customer,
                     bookingId: booking._id,
-                    message: isAdvance
+                    message: booking.paymentMode === 'PHYSICAL'
+                        // QR payment verified by the seller (same save, different text).
+                        ? `Your QR payment of ₹${codPart.toLocaleString('en-IN')} (UTR: ${booking.physicalPaymentRef || '-'}) for booking ${booking.bookingId} was verified by the seller. Your booking is confirmed.${total - (Number(booking.amountPaid) || 0) > 0 ? ` Balance due: ₹${Math.max(0, total - (Number(booking.amountPaid) || 0)).toLocaleString('en-IN')}.` : ''}`
+                        : isAdvance
                         ? `Advance cash payment of ₹${codPart.toLocaleString('en-IN')} for booking ${booking.bookingId} has been received by the seller. Balance due: ₹${Math.max(0, total - codPart).toLocaleString('en-IN')} (cash).`
                         : `Cash payment of ₹${codPart.toLocaleString('en-IN')} for booking ${booking.bookingId} has been received by the seller.`
                 });

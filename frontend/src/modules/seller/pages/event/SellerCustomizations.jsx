@@ -29,7 +29,9 @@ const SellerCustomizations = () => {
     const load = React.useCallback(async () => {
         try {
             const res = await axiosInstance.get('/customizations/seller/list');
-            setItems(Array.isArray(res.data?.result) ? res.data.result : []);
+            // Backend sends lists as "results" (single items as "result").
+            const list = res.data?.results || res.data?.result;
+            setItems(Array.isArray(list) ? list : []);
         } catch (e) {
             toast.error('Could not load customization requests');
         } finally { setLoading(false); }

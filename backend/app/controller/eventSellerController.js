@@ -57,6 +57,9 @@ export const searchEventSellers = async (req, res) => {
         { isActive: true, isVerified: true },
       ],
       $and: [
+        // Admin turned "Plan My Event" OFF for this seller -> never shown in Plan My Event
+        // (list or search). Old sellers without this field keep working as before.
+        { planMyEventEnabled: { $ne: false } },
         {
           $or: [
             { isEventSeller: true },
@@ -161,6 +164,27 @@ export const searchEventSellers = async (req, res) => {
 
     const sellers = await Seller.find(query).populate('serviceCategories').lean();
     console.log(`DEBUG: Found ${sellers?.length || 0} sellers for this query`);
+
+    // Customer ratings (Orders -> Rate & Review) from DB -> average + count on each seller card.
+    if (sellers && sellers.length > 0) {
+      try {
+        const EventBooking = (await import("../models/event/EventBooking.js")).default;
+        const ratingRows = await EventBooking.aggregate([
+          { $match: { "services.seller": { $in: sellers.map((s) => s._id) } } },
+          { $unwind: "$services" },
+          { $match: { "services.seller": { $in: sellers.map((s) => s._id) }, "services.rating": { $gte: 1 } } },
+          { $group: { _id: "$services.seller", avgRating: { $avg: "$services.rating" }, ratingCount: { $sum: 1 } } },
+        ]);
+        const ratingMap = new Map(ratingRows.map((r) => [String(r._id), r]));
+        sellers.forEach((s) => {
+          const r = ratingMap.get(String(s._id));
+          s.avgRating = r ? Math.round(r.avgRating * 10) / 10 : 0;
+          s.ratingCount = r ? r.ratingCount : 0;
+        });
+      } catch (e) {
+        console.error("Seller rating aggregate failed", e?.message);
+      }
+    }
 
     if (!sellers || sellers.length === 0) {
       return res.status(200).json({

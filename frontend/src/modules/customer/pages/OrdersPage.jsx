@@ -10,6 +10,7 @@ import { useLocation } from '../context/LocationContext';
 import { useCustomerMode } from '../context/CustomerModeContext';
 import CustomizationRequestsList from '../components/events/CustomizationRequestsList';
 import CustomerNotificationBell from '../components/shared/CustomerNotificationBell';
+import { getColorName } from '@/shared/utils/colorName';
 
 // "Your Event Details" as [label, value] rows, ONLY for fields the customer filled
 // (same rows as the Plan Summary and Checkout).
@@ -29,7 +30,7 @@ const getEventDetailRows = (info = {}) => {
             ['GST Number', info?.corporateGstNumber],
         ] : type === 'couple' ? [
             ['Couple Names', info?.coupleNames || info?.primaryContactName],
-            ['Marriage Anniversary Date', fmtDate(info?.anniversaryDate)],
+            ['Marriage/Anniversary Date', fmtDate(info?.anniversaryDate)],
         ] : [
             ['Event Person Name', info?.primaryContactName || info?.name],
             ['Gender', cap(info?.gender)],
@@ -215,11 +216,9 @@ const OrdersPage = () => {
         return sellerCity.toLowerCase().includes(currentLocation.city.toLowerCase());
     });
 
-    const filteredEventBookings = eventBookings.filter(booking => {
-        if (!currentLocation?.city) return true;
-        const bookingLocation = booking.location?.address || booking.location || '';
-        return bookingLocation.toLowerCase().includes(currentLocation.city.toLowerCase());
-    });
+    // My Orders shows ALL of the customer's own Plan My Event bookings (any city),
+    // so web and mobile always show the same bookings.
+    const filteredEventBookings = eventBookings;
 
     // Alternative Seller States
     const [altModalOpen, setAltModalOpen] = useState(false);
@@ -254,6 +253,18 @@ const OrdersPage = () => {
             }
         }
     }, [reviewBookingId, eventBookings]);
+
+    // Opened from a notification (?bookingId=...) -> scroll to that booking and highlight it.
+    const focusBookingId = new URLSearchParams(routerLocation.search).get('bookingId');
+    useEffect(() => {
+        if (!focusBookingId || activeTab !== 'events' || eventBookings.length === 0) return;
+        const target = eventBookings.find(b => String(b._id) === String(focusBookingId) || String(b.bookingId) === String(focusBookingId));
+        if (!target) return;
+        const t = setTimeout(() => {
+            document.getElementById(`event-booking-${target._id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 300);
+        return () => clearTimeout(t);
+    }, [focusBookingId, activeTab, eventBookings]);
 
     const handleOpenReviewModal = (booking) => {
         setSelectedReviewBooking(booking);
@@ -582,6 +593,36 @@ const OrdersPage = () => {
             toast.success("Event updated successfully", { id: 'edit' });
         } catch (error) {
             toast.error(error?.response?.data?.message || "Failed to update event", { id: 'edit' });
+        }
+    };
+
+    // Physical / QR payment: customer pays the seller's QR, enters UTR; seller verifies it.
+    const [qrPayBooking, setQrPayBooking] = useState(null);
+    const [qrUtr, setQrUtr] = useState('');
+    const [qrSubmitting, setQrSubmitting] = useState(false);
+    const canPayByQr = (booking) => {
+        const sellers = (booking?.services || []).map(s => s?.seller).filter(Boolean);
+        return sellers.length > 0 && sellers.every(sel => sel?.physicalPaymentEnabled);
+    };
+    const handleQrPayment = async () => {
+        if (!qrPayBooking) return;
+        if (qrUtr.trim().length < 4) {
+            toast.error('Please enter the UTR / Transaction ID of your QR payment.');
+            return;
+        }
+        setQrSubmitting(true);
+        toast.loading("Submitting QR payment...", { id: 'payment' });
+        try {
+            await customerApi.updateEventBooking(qrPayBooking._id, { paymentMode: 'PHYSICAL', paymentStatus: 'PENDING', overallStatus: 'CONFIRMED', physicalPaymentRef: qrUtr.trim() });
+            toast.success("QR payment submitted. The seller will verify it and confirm your booking.", { id: 'payment' });
+            setQrPayBooking(null);
+            setQrUtr('');
+            const eventRes = await customerApi.getMyEventBookings();
+            setEventBookings(eventRes.data?.results || eventRes.data?.result || []);
+        } catch (error) {
+            toast.error(error?.response?.data?.message || "Failed to submit QR payment.", { id: 'payment' });
+        } finally {
+            setQrSubmitting(false);
         }
     };
 
@@ -1049,7 +1090,8 @@ const OrdersPage = () => {
                     filteredEventBookings.map((booking) => (
                         <div
                             key={booking._id}
-                            className="block bg-white rounded-2xl px-4 py-3.5 shadow-[0_8px_24px_rgba(15,23,42,0.06)] border border-slate-100/80 mb-4"
+                            id={`event-booking-${booking._id}`}
+                            className={`block bg-white rounded-2xl px-4 py-3.5 shadow-[0_8px_24px_rgba(15,23,42,0.06)] border mb-4 ${focusBookingId && (String(booking._id) === String(focusBookingId) || String(booking.bookingId) === String(focusBookingId)) ? 'border-purple-400 ring-2 ring-purple-200' : 'border-slate-100/80'}`}
                         >
                             <div className="flex justify-between items-start mb-3 gap-2">
                                 <div className="min-w-0 flex-1">
@@ -1064,14 +1106,23 @@ const OrdersPage = () => {
                                     {/* Event date & time slot the customer booked (same date/slot the seller sees) */}
                                     <p className="text-xs text-slate-500 mt-0.5">
                                         <span className="font-semibold text-slate-600">Booking Date:</span> {booking.eventDate ? new Date(booking.eventDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '-'}
-                                        {booking.eventTime ? <><span className="mx-1">·</span><span className="font-semibold text-slate-600">Booking Time Slot:</span> {booking.eventTime}</> : null}
                                     </p>
+                                    {booking.eventTime ? (
+                                        <p className="text-xs text-slate-500 mt-0.5">
+                                            <span className="font-semibold text-slate-600">Booking Time Slot:</span> {booking.eventTime}
+                                        </p>
+                                    ) : null}
                                 </div>
                                 <div className="flex flex-col items-end gap-1 shrink-0">
                                     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase shrink-0 ${booking.overallStatus === 'CANCELLED' ? 'bg-rose-50 text-rose-700 border-rose-100' : 'bg-purple-50 text-purple-700 border-purple-100'}`}>
                                         {booking.overallStatus === 'CANCELLED' && (booking.services || []).some(s => s?.sellerNotes === 'Payment not done within the booking buffer time. Please book again.')
                                             ? 'REJECTED'
-                                            : (booking.overallStatus || booking.status)}
+                                            // COD: stays REQUESTED until the seller saves the cash received (same as seller app).
+                                            : (['COD', 'PHYSICAL'].includes(String(booking.paymentMode || '').toUpperCase())
+                                                && booking.overallStatus === 'CONFIRMED'
+                                                && !(Number(booking.amountPaid) > 0 || ['ADVANCE_PAID', 'PAID'].includes(String(booking.paymentStatus || '').toUpperCase())))
+                                                ? 'REQUESTED'
+                                                : (booking.overallStatus || booking.status)}
                                     </span>
                                     {/* Booking date & time (same as the seller's reservation card) */}
                                     {booking.createdAt && !isNaN(new Date(booking.createdAt).getTime()) && (
@@ -1141,8 +1192,8 @@ const OrdersPage = () => {
                                                     <div className="pl-2 mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-600">
                                                         🎨 Colors:
                                                         {product.selectedColors.map((c) => (
-                                                            <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
-                                                                <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                            <span key={c} title={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                                <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{getColorName(c)}
                                                             </span>
                                                         ))}
                                                     </div>
@@ -1252,7 +1303,7 @@ const OrdersPage = () => {
                                     const rows = [
                                         showCodAdvance && [mode === 'COD' ? `Advance Amount (${advancePct}%) · Cash` : `Advance Amount (${advancePct}%)`, codAdvance, mode === 'COD' ? 'text-amber-700' : 'text-purple-700'],
                                         online > 0 && ['Paid Online', online, 'text-purple-700'],
-                                        cod > 0 && ['Paid in Cash (COD)', cod, 'text-emerald-700'],
+                                        cod > 0 && [String(booking.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', cod, 'text-emerald-700'],
                                         ['Total Paid', paid, 'text-slate-900'],
                                         balance > 0 && [mode === 'COD' ? 'Balance Due (Cash)' : 'Balance Due', balance, 'text-amber-700'],
                                     ].filter(Boolean);
@@ -1277,6 +1328,14 @@ const OrdersPage = () => {
                                     >
                                         Cash on Delivery
                                     </button>
+                                    {canPayByQr(booking) && (
+                                        <button
+                                            onClick={() => { setQrPayBooking(booking); setQrUtr(''); }}
+                                            className="flex-1 flex items-center justify-center py-2.5 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition-colors"
+                                        >
+                                            Pay by QR / UPI
+                                        </button>
+                                    )}
                                     
                                     {(settings?.paymentControl?.paymentGateway && settings?.paymentControl?.paymentGateway !== 'none') && (
                                         <button
@@ -1287,6 +1346,12 @@ const OrdersPage = () => {
                                             Pay ₹{Math.round((booking.totalAmount * getEventAdvancePercentage(booking)) / 100).toLocaleString()} Online
                                         </button>
                                     )}
+                                </div>
+                            )}
+
+                            {String(booking.paymentMode || '').toUpperCase() === 'PHYSICAL' && booking.overallStatus === 'CONFIRMED' && !(Number(booking.amountPaid) > 0) && (
+                                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                                    ⏳ QR payment submitted (UTR: {booking.physicalPaymentRef || '-'}). Waiting for the seller to verify it.
                                 </div>
                             )}
 
@@ -1670,6 +1735,48 @@ const OrdersPage = () => {
                     </div>
                 </div>
             )}
+
+            {/* Pay by QR / UPI (Physical payment) */}
+            {qrPayBooking && (() => {
+                const qrSeller = (qrPayBooking.services || []).map(s => s?.seller).find(sel => sel?.paymentQrCode);
+                const qrAmount = Math.round((Number(qrPayBooking.totalAmount) || 0) * getEventAdvancePercentage(qrPayBooking) / 100);
+                return (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => !qrSubmitting && setQrPayBooking(null)}>
+                        <div className="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex justify-between items-center px-5 py-4 border-b border-slate-100">
+                                <h3 className="font-bold text-slate-800">Pay by QR / UPI</h3>
+                                <button onClick={() => setQrPayBooking(null)} className="text-slate-400 hover:text-slate-600 text-xl leading-none" aria-label="Close">×</button>
+                            </div>
+                            <div className="p-5 space-y-3 text-center">
+                                <p className="text-sm font-bold text-slate-700">Pay <span className="text-purple-700">₹{qrAmount.toLocaleString('en-IN')}</span> to {qrSeller?.shopName || qrSeller?.name || 'the seller'}</p>
+                                {qrSeller?.paymentQrCode ? (
+                                    <img src={qrSeller.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 object-contain rounded-xl border border-slate-100 bg-white p-2 shadow-sm" />
+                                ) : (
+                                    <p className="text-xs text-slate-500">Seller has not added a QR image. Please pay the seller directly (UPI / at the shop).</p>
+                                )}
+                                <div className="text-left space-y-1.5">
+                                    <label className="block text-xs font-black uppercase text-slate-500">UTR / Transaction ID *</label>
+                                    <input
+                                        type="text"
+                                        value={qrUtr}
+                                        onChange={(e) => setQrUtr(e.target.value)}
+                                        placeholder="e.g. 412345678901"
+                                        className="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-purple-600 text-slate-700 bg-white"
+                                    />
+                                    <p className="text-[10px] text-slate-500">After paying, enter the UTR from your UPI app. The seller will verify it and confirm your booking.</p>
+                                </div>
+                                <button
+                                    disabled={qrSubmitting}
+                                    onClick={handleQrPayment}
+                                    className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
+                                >
+                                    {qrSubmitting ? 'Submitting...' : 'I have paid - Submit'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* Rate & Review Seller (completed event booking) - uses existing review states + handleSubmitReview */}
             {reviewModalOpen && selectedReviewBooking && (

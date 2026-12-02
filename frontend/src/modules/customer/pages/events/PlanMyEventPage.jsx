@@ -182,8 +182,8 @@ const SellerCard = ({ seller, activeCategory, eventParams, onSelect, bookings = 
                         </span>
                     )}
                     {seller.reliabilityScore !== undefined && (
-                        <span className="text-[10px] text-amber-600 font-bold">
-                            ⭐ {seller.reliabilityScore}%
+                        <span className="text-[10px] text-emerald-600 font-bold">
+                            ✓ {seller.reliabilityScore}% Acceptance
                         </span>
                     )}
                 </div>
@@ -268,6 +268,22 @@ const SellerCard = ({ seller, activeCategory, eventParams, onSelect, bookings = 
                         )}
                     </>
                 )}
+                {/* Customer rating (Orders -> Rate & Review), from DB */}
+                <div className="flex items-center gap-1.5 pt-2.5 mt-2 border-t border-slate-100/80 text-[11px]">
+                    {Number(seller.ratingCount) > 0 ? (
+                        <>
+                            <span className="flex">
+                                {[1, 2, 3, 4, 5].map((star) => (
+                                    <span key={star} className={star <= Math.round(Number(seller.avgRating) || 0) ? 'text-amber-500' : 'text-slate-200'}>★</span>
+                                ))}
+                            </span>
+                            <span className="font-bold text-slate-700">{Number(seller.avgRating).toFixed(1)}</span>
+                            <span className="text-slate-400">({seller.ratingCount} {Number(seller.ratingCount) === 1 ? 'review' : 'reviews'})</span>
+                        </>
+                    ) : (
+                        <span className="text-slate-400">No reviews yet</span>
+                    )}
+                </div>
             </div>
 
             {/* Footer CTA */}
@@ -477,6 +493,8 @@ const PlanMyEventPage = () => {
         return () => { cancelled = true; };
     }, [currentLocation?.latitude, currentLocation?.longitude, currentLocation?.name]);
 
+    // Opened from a Plan My Event reel "Details": open this product's popup on the seller page.
+    const [pendingOpenProductId, setPendingOpenProductId] = useState(null);
     const embeddedState = React.useMemo(() => ({
         selectedSeller: selectedSellerDetail,
         selectedCategories: [activeCategory?.name || ''],
@@ -497,6 +515,8 @@ const PlanMyEventPage = () => {
         eventInfo,
         setEventInfo,
         handleEventInfoChange,
+        openProductId: pendingOpenProductId,
+        clearOpenProductId: () => setPendingOpenProductId(null),
         savingInfo,
         savedInfo,
         eventData: {
@@ -512,7 +532,7 @@ const PlanMyEventPage = () => {
             eventInfo: eventInfo,
         },
         preferences: {}
-    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude]);
+    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId]);
 
     /* — banners — */
     const [banners, setBanners] = useState([]);
@@ -856,6 +876,7 @@ const PlanMyEventPage = () => {
     useEffect(() => {
         const pending = routerLocation.state?.openSeller;
         if (!pending || loadingCats) return;
+        setPendingOpenProductId(routerLocation.state?.openProductId || null);
         openSellerFromSearch(pending);
         navigate(routerLocation.pathname, { replace: true, state: {} });
     }, [routerLocation.state, routerLocation.pathname, loadingCats, openSellerFromSearch, navigate]);

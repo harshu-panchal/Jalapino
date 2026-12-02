@@ -77,12 +77,13 @@ const CategoriesPage = () => {
                                     to={`/category/${category.id}`}
                                     className="block w-full"
                                 >
-                                    <div className="w-full aspect-square mb-3.5 relative flex items-center justify-center rounded-full bg-white hover:bg-slate-50/50 border border-slate-100 hover:border-slate-200 shadow-sm hover:shadow-md transition-all duration-300 p-4 sm:p-5 md:p-6">
+                                    <div className="w-full aspect-square mb-3.5 relative flex items-center justify-center rounded-full overflow-hidden bg-white border border-slate-100 hover:border-slate-200 shadow-sm hover:shadow-md transition-all duration-300">
+                                        {/* Image fills the whole circle (same as the home page category circles) */}
                                         <img
                                             src={applyCloudinaryTransform(category.image)}
                                             alt={category.name}
                                             loading="lazy"
-                                            className="w-full h-full object-contain mix-blend-multiply transition-transform duration-300 group-hover:scale-105"
+                                            className="w-full h-full object-cover rounded-full transition-transform duration-300 group-hover:scale-105"
                                         />
                                     </div>
                                     <span className="text-[11px] sm:text-xs md:text-sm lg:text-base font-bold text-[#2D3F51] tracking-tight leading-snug line-clamp-2 group-hover:text-[var(--customer-header-base-color)] transition-colors font-['Inter']">

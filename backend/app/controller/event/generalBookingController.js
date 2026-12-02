@@ -43,6 +43,18 @@ export const createBooking = async (req, res) => {
     const Seller = await import('../../models/seller.js').then((m) => m.default);
     const seller = await Seller.findById(venue.sellerId);
 
+    // Physical / QR payment: only when admin enabled it for this seller, and the
+    // customer must enter the UTR / transaction ID of the QR payment.
+    const physicalPaymentRef = String(req.body?.physicalPaymentRef || '').trim();
+    if (paymentMethod === 'Physical') {
+      if (!seller?.physicalPaymentEnabled) {
+        return handleResponse(res, 400, 'Physical / QR payment is not available for this seller.');
+      }
+      if (physicalPaymentRef.length < 4) {
+        return handleResponse(res, 400, 'Please enter the UTR / Transaction ID of your QR payment.');
+      }
+    }
+
     // Shop timing ON: bookings are taken only while the shop is open (between
     // opening and closing time, India time) - for any booking date.
     const shopOpenMin = parseTimeToMinutes(seller?.shopOpeningTime);
@@ -63,7 +75,14 @@ export const createBooking = async (req, res) => {
       const checkAt = getAdvanceNoticeCheckAt(seller, bookingDate, timeSlot);
       const hrs = getAdvanceBookingHours(seller);
       const checkLabel = checkAt ? checkAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'closing time';
-      return handleResponse(res, 400, `Booking closed for this slot. Tickets can be booked only up to ${hrs} hour(s) before ${checkLabel}.`);
+      // 25 hours -> "1 day 1 hour", 5 -> "5 hours", 48 -> "2 days"
+      const days = Math.floor(hrs / 24);
+      const restHrs = Math.round((hrs - days * 24) * 100) / 100;
+      const bufferText = [
+        days > 0 ? `${days} ${days === 1 ? 'day' : 'days'}` : '',
+        restHrs > 0 ? `${restHrs} ${restHrs === 1 ? 'hour' : 'hours'}` : '',
+      ].filter(Boolean).join(' ') || `${hrs} hours`;
+      return handleResponse(res, 400, `Booking closed for this slot. Tickets can be booked only up to ${bufferText} before ${checkLabel}.`);
     }
 
     // 1. Validate Member details & Age Eligibility
@@ -166,10 +185,45 @@ export const createBooking = async (req, res) => {
       paymentMethod,
       paymentStatus: 'Pending',
       bookingStatus: 'Pending',
-      addons: addonDetails
+      addons: addonDetails,
+      ...(paymentMethod === 'Physical' ? { physicalPaymentRef } : {})
     });
 
     // 5. Payment Options Logic
+    if (paymentMethod === 'Physical') {
+      // QR payment: tickets are created now but stay "Pending" (cannot be scanned)
+      // until the seller verifies the payment (Received / Not Received).
+      for (const m of members) {
+        const { ticketId, secureQrToken } = generateTicketDetails();
+        const memberCategory = m.category ? m.category : (Number(m.age) <= childMaxLimit ? 'Child' : 'Adult');
+        await MemberTicket.create({
+          bookingId: booking._id,
+          customerId,
+          sellerId: venue.sellerId,
+          venueId,
+          memberName: m.name,
+          category: memberCategory,
+          gender: m.gender,
+          age: Number(m.age),
+          mobileNumber: m.mobileNumber,
+          ticketId,
+          secureQrToken,
+          status: 'Pending'
+        });
+      }
+
+      await Notification.create({
+        recipient: venue.sellerId,
+        recipientModel: 'Seller',
+        title: 'QR Payment - Verify',
+        message: `New ticket booking (${booking.totalMembers} member(s), ₹${totalAmount}) paid by QR. UTR: ${physicalPaymentRef}. Please verify the payment.`,
+        type: 'alert',
+        data: { bookingId: booking._id, ticketBookingId: booking._id, kind: 'TICKET_QR_VERIFY' }
+      }).catch(err => console.error('Seller notification failed', err));
+
+      return handleResponse(res, 201, 'Booking submitted. The seller will verify your QR payment.', booking);
+    }
+
     if (paymentMethod === 'Razorpay') {
       // Create Razorpay Order
       const razorpay = new Razorpay({
@@ -335,7 +389,7 @@ export const getMyTickets = async (req, res) => {
     const tickets = await MemberTicket.find({ customerId })
       .populate('venueId', 'name mainImage venueAddress venueCity venueState')
       .populate('sellerId', 'shopName ticketCancellationBufferEnabled ticketCancellationBuffer ticketCancellationBufferUnit')
-      .populate('bookingId', 'bookingDate timeSlot')
+      .populate('bookingId', 'bookingDate timeSlot paymentMethod paymentStatus bookingStatus physicalPaymentRef')
       .sort({ createdAt: -1 });
 
     return handleResponse(res, 200, 'Tickets fetched successfully', tickets);
@@ -372,6 +426,10 @@ export const scanTicket = async (req, res) => {
     }
     if (ticket.status === 'Invalid') {
       return handleResponse(res, 400, 'Invalid Ticket');
+    }
+    // QR payment not verified by the seller yet.
+    if (ticket.status === 'Pending' && ticket.bookingId?.paymentMethod === 'Physical') {
+      return handleResponse(res, 400, 'Payment not verified yet. Please verify the QR payment first.');
     }
 
     // If confirm is not true, we just return the validated details for seller preview
@@ -418,6 +476,58 @@ export const getSellerGeneralBookings = async (req, res) => {
       .sort({ createdAt: -1 });
 
     return handleResponse(res, 200, 'Seller bookings fetched successfully', bookings);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+// Seller verifies a Physical / QR payment: action RECEIVED -> booking & tickets
+// Confirmed (payment Paid); NOT_RECEIVED -> booking & tickets Cancelled.
+export const verifyPhysicalPayment = async (req, res) => {
+  try {
+    const sellerId = req.user.sellerId || req.user.id;
+    const { bookingId } = req.params;
+    const action = String(req.body?.action || '').toUpperCase();
+    if (!['RECEIVED', 'NOT_RECEIVED'].includes(action)) {
+      return handleResponse(res, 400, 'Invalid action');
+    }
+    const booking = await GeneralBooking.findOne({ _id: bookingId, sellerId });
+    if (!booking) return handleResponse(res, 404, 'Booking not found');
+    if (booking.paymentMethod !== 'Physical' || booking.bookingStatus !== 'Pending' || booking.paymentStatus !== 'Pending') {
+      return handleResponse(res, 400, 'This booking is not waiting for QR payment verification.');
+    }
+
+    if (action === 'RECEIVED') {
+      booking.bookingStatus = 'Confirmed';
+      booking.paymentStatus = 'Paid';
+      await booking.save();
+      await MemberTicket.updateMany({ bookingId: booking._id, status: 'Pending' }, { $set: { status: 'Confirmed' } });
+      const targetDate = new Date(booking.bookingDate);
+      targetDate.setHours(0, 0, 0, 0);
+      await SellerVenueAvailability.findOneAndUpdate(
+        { venueId: booking.venueId, date: targetDate },
+        { $setOnInsert: { sellerId: booking.sellerId, timeSlots: [booking.timeSlot] }, $addToSet: { bookedSlots: booking.timeSlot } },
+        { upsert: true, new: true }
+      ).catch(() => {});
+    } else {
+      booking.bookingStatus = 'Cancelled';
+      booking.paymentStatus = 'Failed';
+      await booking.save();
+      await MemberTicket.updateMany({ bookingId: booking._id, status: 'Pending' }, { $set: { status: 'Cancelled' } });
+    }
+
+    await Notification.create({
+      recipient: booking.customerId,
+      recipientModel: 'Customer',
+      title: action === 'RECEIVED' ? 'Ticket Payment Verified' : 'Ticket Payment Not Received',
+      message: action === 'RECEIVED'
+        ? `Your QR payment of ₹${booking.totalAmount} (UTR: ${booking.physicalPaymentRef || '-'}) was verified by the seller. Your tickets are confirmed.`
+        : `The seller could not find your QR payment of ₹${booking.totalAmount} (UTR: ${booking.physicalPaymentRef || '-'}). The booking was cancelled. Please book again.`,
+      type: 'alert',
+      data: { bookingId: booking._id, ticketBookingId: booking._id }
+    }).catch(err => console.error('Customer notification failed', err));
+
+    return handleResponse(res, 200, action === 'RECEIVED' ? 'Payment verified. Tickets confirmed.' : 'Marked as not received. Booking cancelled.', booking);
   } catch (error) {
     return handleResponse(res, 500, error.message);
   }

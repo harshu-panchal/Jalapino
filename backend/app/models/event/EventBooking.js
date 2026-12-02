@@ -122,8 +122,10 @@ const eventBookingSchema = new mongoose.Schema({
     },
     paymentMode: {
         type: String,
-        enum: ['ONLINE', 'COD']
+        // PHYSICAL = customer paid the seller's QR (UTR below); seller verifies it.
+        enum: ['ONLINE', 'COD', 'PHYSICAL']
     },
+    physicalPaymentRef: { type: String, trim: true },
     overallStatus: {
         type: String,
         enum: ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],

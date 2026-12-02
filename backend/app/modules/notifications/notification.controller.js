@@ -275,6 +275,7 @@ export const getNotifications = async (req, res) => {
       { type: EVENT_TYPE_RE },
       { "data.ticketId": { $exists: true } },
       { "data.visitRequestId": { $exists: true } },
+      { "data.ticketBookingId": { $exists: true } },
     ];
     const categoryFilter = category === "event"
       ? { $and: [{ $or: EVENT_MATCH }] }

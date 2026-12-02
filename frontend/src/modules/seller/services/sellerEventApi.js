@@ -44,5 +44,11 @@ export const sellerEventApi = {
             console.error('Error confirming COD payment:', error);
             throw error;
         }
+    },
+
+    // Physical / QR payment not received by the seller -> customer pays again.
+    rejectPhysicalPayment: async (id) => {
+        const response = await axiosInstance.put(`/seller/events/reservations/${id}/physical-not-received`);
+        return response.data;
     }
 };

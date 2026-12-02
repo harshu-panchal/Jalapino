@@ -215,6 +215,19 @@ const Orders = () => {
         setIsDetailsModalOpen(true);
     };
 
+    // Opened from a notification (?orderId=...) -> open that order's details.
+    const focusOrderIdRef = useRef(new URLSearchParams(window.location.search).get('orderId'));
+    useEffect(() => {
+        const focusId = focusOrderIdRef.current;
+        if (!focusId || safeOrders.length === 0) return;
+        const target = safeOrders.find(o => String(o.id) === String(focusId) || String(o._id) === String(focusId));
+        if (target) {
+            focusOrderIdRef.current = null;
+            handleViewDetails(target);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [safeOrders]);
+
     const handleStatusUpdate = async (orderId, newStatus) => {
         try {
             await sellerApi.updateOrderStatus(orderId, { status: newStatus.toLowerCase() });

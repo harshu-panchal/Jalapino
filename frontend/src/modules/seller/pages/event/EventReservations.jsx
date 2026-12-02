@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Dialog from '@mui/material/Dialog';
 import { HiOutlineCheck, HiOutlineXMark, HiOutlineCalendarDays, HiOutlineUserGroup, HiOutlineMapPin, HiOutlineClock, HiOutlineCamera, HiOutlineVideoCamera } from 'react-icons/hi2';
 import axiosInstance from '@core/api/axios';
+import { getColorName } from '@/shared/utils/colorName';
 
 // One date / time format on this screen: "20 Nov 2026" and "10:30 AM".
 const formatResDate = (value) => {
@@ -314,6 +315,27 @@ const EventReservations = () => {
         }
     };
 
+    // Physical / QR payment not found in the seller's bank / UPI -> customer must pay again.
+    const handleRejectQr = async (id) => {
+        if (!window.confirm('QR payment not received? The customer will be asked to pay again.')) return;
+        setLoadingResId(id);
+        try {
+            await sellerEventApi.rejectPhysicalPayment(id);
+            await fetchReservations();
+            setModalOpen(false);
+        } catch (error) {
+            alert(error?.response?.data?.message || 'Failed to update payment');
+        } finally {
+            setLoadingResId(null);
+        }
+    };
+    // QR verified: amount = advance if the booking has an advance, else the full amount.
+    const qrPart = (r) => {
+        const total = Number(r?.amount || r?.totalAmount || 0);
+        const adv = getSecondAmount(r).value;
+        return adv > 0 && adv < total ? 'advance' : undefined;
+    };
+
     const handleConfirmCOD = async (id, part) => {
         setLoadingResId(id);
         try {
@@ -383,6 +405,17 @@ const EventReservations = () => {
         if (!res) return { label: 'COD Pending', color: 'bg-amber-100 text-amber-800 border-amber-200', isPendingCOD: true };
         const mode = String(res.paymentMode || 'COD').toUpperCase();
         const status = String(res.paymentStatus || 'PENDING').toUpperCase();
+
+        // Physical / QR payment: customer entered a UTR, seller must verify it.
+        if (mode === 'PHYSICAL') {
+            if (status === 'PAID') {
+                return { label: 'QR Paid', color: 'bg-emerald-100 text-emerald-800 border-emerald-200', isPendingCOD: false };
+            }
+            if (status === 'ADVANCE_PAID') {
+                return { label: 'Advance Paid (QR)', color: 'bg-purple-100 text-purple-800 border-purple-200', isPendingCOD: true };
+            }
+            return { label: 'QR Payment · Verify', color: 'bg-amber-100 text-amber-800 border-amber-200', isPendingCOD: false, isPendingQR: true };
+        }
 
         if (mode === 'COD') {
             if (status === 'PAID') {
@@ -552,6 +585,17 @@ const EventReservations = () => {
                                                 </span>
                                             </div>
 
+                                            {/* Physical / QR payment: verify UTR */}
+                                            {paymentBadge.isPendingQR && (
+                                                <div className="w-full flex flex-col gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                                    <span className="text-[11px] font-semibold text-amber-800">UTR: {res.physicalPaymentRef || '-'}</span>
+                                                    <div className="flex gap-1.5 flex-wrap">
+                                                        <button onClick={() => handleConfirmCOD(res._id, qrPart(res))} disabled={loadingResId === res._id} className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50">✓ QR Payment Received</button>
+                                                        <button onClick={() => handleRejectQr(res._id)} disabled={loadingResId === res._id} className="px-2.5 py-1.5 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold disabled:opacity-50">✗ Not Received</button>
+                                                    </div>
+                                                </div>
+                                            )}
+
                                             {/* Save Advance Paid (COD) - same as inside the details popup */}
                                             {paymentBadge.isPendingCOD && getPaidBreakdown(res).paid <= 0 && getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt && (
                                                 <button
@@ -712,6 +756,13 @@ const EventReservations = () => {
                                         <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold border ${getPaymentBadge(selectedRes).color}`}>
                                             {getPaymentBadge(selectedRes).label}
                                         </span>
+                                        {getPaymentBadge(selectedRes).isPendingQR && (
+                                            <>
+                                                <span className="text-xs font-semibold text-amber-800">UTR: {selectedRes.physicalPaymentRef || '-'}</span>
+                                                <button onClick={() => handleConfirmCOD(selectedRes._id, qrPart(selectedRes))} disabled={loadingResId === selectedRes._id} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50">✓ QR Payment Received</button>
+                                                <button onClick={() => handleRejectQr(selectedRes._id)} disabled={loadingResId === selectedRes._id} className="px-3 py-1 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold disabled:opacity-50">✗ Not Received</button>
+                                            </>
+                                        )}
                                         {getPaymentBadge(selectedRes).isPendingCOD && getPaidBreakdown(selectedRes).paid <= 0 && getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0) && (
                                             <button
                                                 onClick={() => handleConfirmCOD(selectedRes._id, 'advance')}
@@ -742,7 +793,7 @@ const EventReservations = () => {
                                         const p = getPaidBreakdown(selectedRes);
                                         const rows = [
                                             p.online > 0 && ['Paid Online', p.online, 'text-purple-700'],
-                                            p.cod > 0 && ['Paid in Cash (COD)', p.cod, 'text-emerald-700'],
+                                            p.cod > 0 && [String(selectedRes.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', p.cod, 'text-emerald-700'],
                                             ['Total Paid', p.paid, 'text-slate-900'],
                                             p.balance > 0 && [p.isCod ? 'Balance Due (Cash)' : 'Balance Due', p.balance, 'text-amber-700'],
                                         ].filter(Boolean);
@@ -839,8 +890,8 @@ const EventReservations = () => {
                                                 <div className="flex flex-wrap items-center gap-1 mt-1.5 pl-1 text-[10px] font-bold text-slate-600">
                                                     🎨 Colors:
                                                     {p.selectedColors.map((c) => (
-                                                        <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
-                                                            <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                        <span key={c} title={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                            <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{getColorName(c)}
                                                         </span>
                                                     ))}
                                                 </div>

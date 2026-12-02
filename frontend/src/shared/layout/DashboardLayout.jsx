@@ -342,7 +342,7 @@ const DashboardLayout = ({ children, navItems, title }) => {
     // Backup for the event-booking ringtone when the socket is not connected:
     // check the seller's latest pending event bookings every 20s (and on tab focus).
     // The first check only remembers existing bookings, so old ones never ring.
-    const isEventSellerUser = user?.isEventSeller === true || user?.planMyEventEnabled === true;
+    const isEventSellerUser = (user?.planMyEventEnabled === true || (user?.planMyEventEnabled == null && user?.isEventSeller === true)); // admin "Plan My Event" toggle
     useEffect(() => {
         if (role !== 'seller' || !isEventSellerUser) return undefined;
         let cancelled = false;

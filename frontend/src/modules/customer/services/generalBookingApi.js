@@ -10,4 +10,6 @@ export const generalBookingApi = {
     // Seller side
     scanTicket: (data) => axiosInstance.post('/seller/general-booking/scan', data),
     getSellerBookings: () => axiosInstance.get('/seller/general-booking/bookings'),
+    // Physical / QR payment: action 'RECEIVED' | 'NOT_RECEIVED'
+    verifyPhysicalPayment: (bookingId, action) => axiosInstance.put(`/seller/general-booking/bookings/${bookingId}/physical-payment`, { action }),
 };

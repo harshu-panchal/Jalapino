@@ -688,7 +688,7 @@ export const getMyEventBookings = async (req, res) => {
         const customerId = req.user.id || req.user._id;
         const bookings = await EventBooking.find({ customer: customerId })
             .populate('services.category', 'name icon')
-            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled')
+            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode')
             .populate('selectedProducts.productId', 'name')
             .sort({ createdAt: -1 });
         return handleResponse(res, 200, 'Event bookings fetched successfully', bookings);
@@ -718,6 +718,7 @@ export const getEventBookingDetails = async (req, res) => {
 export const updateEventBooking = async (req, res) => {
     try {
         const { eventData, paymentMode, paymentStatus, overallStatus } = req.body;
+        const physicalPaymentRef = String(req.body?.physicalPaymentRef || '').trim();
         const booking = await EventBooking.findById(req.params.id);
 
         if (!booking) return handleResponse(res, 404, 'Booking not found');
@@ -733,17 +734,31 @@ export const updateEventBooking = async (req, res) => {
         // Status changes allowed here: only the existing COD confirmation
         // (PAYMENT_PENDING -> CONFIRMED with paymentMode COD). Cancel uses DELETE.
         if (overallStatus) {
+            const confirmMode = paymentMode || booking.paymentMode;
             const isCodConfirm = overallStatus === 'CONFIRMED'
                 && booking.overallStatus === 'PAYMENT_PENDING'
-                && (paymentMode || booking.paymentMode) === 'COD';
+                && ['COD', 'PHYSICAL'].includes(confirmMode);
             if (!isCodConfirm) {
                 return handleResponse(res, 400, 'This booking status change is not allowed');
+            }
+            // Physical / QR payment: admin must have enabled it for the seller + UTR required.
+            if (confirmMode === 'PHYSICAL') {
+                if (physicalPaymentRef.length < 4) {
+                    return handleResponse(res, 400, 'Please enter the UTR / Transaction ID of your QR payment.');
+                }
+                const Seller = (await import('../models/seller.js')).default;
+                const sellerIds = (booking.services || []).map(s => s.seller).filter(Boolean);
+                const sellers = await Seller.find({ _id: { $in: sellerIds } }).select('physicalPaymentEnabled').lean();
+                if (sellers.length === 0 || sellers.some(s => !s.physicalPaymentEnabled)) {
+                    return handleResponse(res, 400, 'Physical / QR payment is not available for this seller.');
+                }
+                req.physicalPaymentRef = physicalPaymentRef;
             }
             const unavailable = await checkEventBookingStillAvailable(booking);
             if (unavailable) return handleResponse(res, 409, unavailable);
             req.closeConflictsAfterSave = true;
         }
-        if (paymentMode && !['COD', 'ONLINE'].includes(paymentMode)) {
+        if (paymentMode && !['COD', 'ONLINE', 'PHYSICAL'].includes(paymentMode)) {
             return handleResponse(res, 400, 'Invalid payment mode');
         }
 
@@ -754,7 +769,7 @@ export const updateEventBooking = async (req, res) => {
             // - COD: booking confirmed with COD (after seller accepted) or cash confirmed
             const dateTimeLocked = (Number(booking.amountPaid) || 0) > 0
                 || ['ADVANCE_PAID', 'PAID', 'REFUNDED'].includes(booking.paymentStatus)
-                || (booking.paymentMode === 'COD' && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(booking.overallStatus));
+                || (['COD', 'PHYSICAL'].includes(booking.paymentMode) && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(booking.overallStatus));
             if (dateTimeLocked) {
                 const currentDate = booking.eventDate ? new Date(booking.eventDate).toISOString().slice(0, 10) : '';
                 const dateChanged = Boolean(eventData.date) && String(eventData.date).slice(0, 10) !== currentDate;
@@ -780,9 +795,25 @@ export const updateEventBooking = async (req, res) => {
         if (paymentMode) booking.paymentMode = paymentMode;
         if (paymentStatus) booking.paymentStatus = paymentStatus;
         if (overallStatus) booking.overallStatus = overallStatus;
+        if (req.physicalPaymentRef) booking.physicalPaymentRef = req.physicalPaymentRef;
 
         const updatedBooking = await booking.save();
         if (req.closeConflictsAfterSave) await closeConflictingUnpaidBookings(updatedBooking);
+        // QR payment submitted -> every seller gets a "verify payment" notification.
+        if (req.physicalPaymentRef) {
+            try {
+                const { emitSellerNotification } = await import('../modules/notifications/notification.service.js');
+                for (const s of (updatedBooking.services || [])) {
+                    if (!s.seller) continue;
+                    emitSellerNotification('EVENT_BOOKING_PAYMENT_RECEIVED', {
+                        userId: s.seller,
+                        bookingId: updatedBooking._id,
+                        title: 'QR Payment - Verify',
+                        message: `Customer paid booking ${updatedBooking.bookingId || ''} by QR (UTR: ${req.physicalPaymentRef}). Please verify the payment in Reservations.`,
+                    });
+                }
+            } catch (e) { console.error('QR payment notification error:', e); }
+        }
         return handleResponse(res, 200, 'Event booking updated successfully', updatedBooking);
     } catch (error) {
         console.error("Update error:", error);

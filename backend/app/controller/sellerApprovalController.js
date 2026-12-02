@@ -129,10 +129,13 @@ export const updateRequestStatus = async (req, res) => {
             // ALL SELLERS APPROVED! PAYMENT ENABLED.
             booking.overallStatus = 'PAYMENT_PENDING';
 
+            // Name of the seller who approved (from DB) instead of "All providers".
+            const approvedSeller = await import('../models/seller.js').then(m => m.default.findById(sellerId).select('shopName businessName name').lean()).catch(() => null);
+            const approvedSellerName = approvedSeller?.shopName || approvedSeller?.businessName || approvedSeller?.name || 'The seller';
             emitCustomerNotification('EVENT_BOOKING_APPROVED', {
                 userId: booking.customer,
                 bookingId: booking._id,
-                message: `All providers have approved your booking! You can now proceed to payment.`
+                message: `${approvedSellerName} has approved your booking! You can now proceed to payment.`
             });
         }
 

@@ -390,7 +390,7 @@ function eventDefinition(eventType) {
       return {
         role: NOTIFICATION_ROLES.CUSTOMER,
         recipientIds: (payload) => normalizeIdList(payload.userId),
-        title: () => "Remaining Payment Due",
+        title: (payload) => payload?.title || "Remaining Payment Due",
         body: (payload) => payload.message || "Your event service has started / been delivered by the seller. Please pay the remaining balance.",
       };
     case NOTIFICATION_EVENTS.EVENT_CUSTOMIZATION_REQUEST:
@@ -439,7 +439,7 @@ function eventDefinition(eventType) {
       return {
         role: NOTIFICATION_ROLES.SELLER,
         recipientIds: (payload) => normalizeIdList(payload.userId),
-        title: () => "Payment Received",
+        title: (payload) => payload?.title || "Payment Received",
         body: (payload) => payload.message || "Payment has been received for an event booking.",
       };
     case NOTIFICATION_EVENTS.EVENT_BOOKING_PAYMENT_CONFIRMED:

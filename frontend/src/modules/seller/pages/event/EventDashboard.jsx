@@ -11,6 +11,8 @@ import {
 import { sellerEventApi } from '../../services/sellerEventApi';
 import CircularProgress from '@mui/material/CircularProgress';
 import SellerModuleInfoCard from '../../components/SellerModuleInfoCard';
+import { generalBookingApi } from '../../../customer/services/generalBookingApi';
+import { toast } from 'sonner';
 
 const EventDashboard = () => {
     const navigate = useNavigate();
@@ -18,6 +20,24 @@ const EventDashboard = () => {
     const [isLoading, setIsLoading] = useState(true);
     // Ticket booking opened from "Manage" (tickets have no separate seller page).
     const [selectedTicket, setSelectedTicket] = useState(null);
+    const [qrBusy, setQrBusy] = useState(false);
+
+    // Physical / QR payment: seller checks the UTR in their bank / UPI app, then marks it.
+    const handleQrVerify = async (action) => {
+        if (!selectedTicket?._id) return;
+        if (action === 'NOT_RECEIVED' && !window.confirm('Payment not received? This booking will be cancelled.')) return;
+        setQrBusy(true);
+        try {
+            const res = await generalBookingApi.verifyPhysicalPayment(selectedTicket._id, action);
+            toast.success(res?.data?.message || 'Saved');
+            setSelectedTicket(null);
+            fetchStats();
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Could not save');
+        } finally {
+            setQrBusy(false);
+        }
+    };
 
     useEffect(() => {
         fetchStats();
@@ -27,6 +47,10 @@ const EventDashboard = () => {
         try {
             const data = await sellerEventApi.getDashboardStats();
             setStats(data);
+            // Opened from a "QR Payment - Verify" notification (?ticket=<bookingId>).
+            const ticketParam = new URLSearchParams(window.location.search).get('ticket');
+            const fromNotif = ticketParam && (data?.recentRequests || []).find(r => r.type === 'ticket' && String(r._id) === String(ticketParam));
+            if (fromNotif) setSelectedTicket(fromNotif);
         } catch (error) {
             console.error("Failed to fetch dashboard stats", error);
         } finally {
@@ -127,6 +151,11 @@ const EventDashboard = () => {
                                             >
                                                 {req.status}
                                             </span>
+                                            {req.awaitingQrVerification && (
+                                                <span className="text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide bg-amber-100 text-amber-800 border border-amber-200">
+                                                    QR Payment · Verify
+                                                </span>
+                                            )}
                                         </div>
                                         <p className="text-sm text-slate-500 font-medium">
                                             {new Date(req.eventDate).toLocaleDateString('en-IN', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}
@@ -178,7 +207,8 @@ const EventDashboard = () => {
                                 ['Booking Type', selectedTicket.bookingType || '—'],
                                 ['Tickets', selectedTicket.guestCount || 1],
                                 ['Amount', `₹${Number(selectedTicket.totalAmount || 0).toLocaleString('en-IN')}`],
-                                ['Payment', `${selectedTicket.paymentMethod || '—'} • ${selectedTicket.paymentStatus || '—'}`],
+                                ['Payment', `${selectedTicket.paymentMethod === 'Physical' ? 'QR / Physical' : (selectedTicket.paymentMethod || '—')} • ${selectedTicket.paymentStatus || '—'}`],
+                                ...(selectedTicket.physicalPaymentRef ? [['UTR / Transaction ID', selectedTicket.physicalPaymentRef]] : []),
                                 ['Status', selectedTicket.status],
                             ].map(([label, value]) => (
                                 <div key={label} className="flex justify-between gap-4">
@@ -193,6 +223,17 @@ const EventDashboard = () => {
                                         {selectedTicket.ticketIds.map(id => (
                                             <span key={id} className="text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded">{id}</span>
                                         ))}
+                                    </div>
+                                </div>
+                            )}
+                            {selectedTicket.awaitingQrVerification && (
+                                <div className="pt-3 border-t border-slate-100 space-y-2">
+                                    <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                        Customer paid ₹{Number(selectedTicket.totalAmount || 0).toLocaleString('en-IN')} by QR. Check UTR <b>{selectedTicket.physicalPaymentRef || '-'}</b> in your bank / UPI app, then confirm.
+                                    </p>
+                                    <div className="flex gap-2">
+                                        <button disabled={qrBusy} onClick={() => handleQrVerify('RECEIVED')} className="flex-1 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50">✓ Payment Received</button>
+                                        <button disabled={qrBusy} onClick={() => handleQrVerify('NOT_RECEIVED')} className="flex-1 py-2 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold disabled:opacity-50">✗ Not Received</button>
                                     </div>
                                 </div>
                             )}

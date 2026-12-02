@@ -134,7 +134,9 @@ const SellerRoutes = () => {
     setupNotifications();
   }, []);
 
-  const isEventSeller = user?.isEventSeller === true || user?.planMyEventEnabled === true;
+  // Plan My Event menus follow the admin "Plan My Event" toggle (planMyEventEnabled).
+  // (isEventSeller is set true for every approved seller, so it can't decide this.)
+  const isEventSeller = (user?.planMyEventEnabled === true || (user?.planMyEventEnabled == null && user?.isEventSeller === true));
   const isRetailEnabled = Boolean(user?.retailEnabled);
 
   const canAccessProducts = (isRetailEnabled || user?.productsEnabled === true) && user?.productsEnabled !== false;
@@ -177,6 +179,11 @@ const SellerRoutes = () => {
 
   if (user?.customerImageReviewEnabled !== true) {
     activeNavItems = activeNavItems.filter(item => !['Customer Images'].includes(item.label));
+  }
+
+  // Admin "Customization & Quotation Engine" OFF -> no Customizations menu.
+  if (user?.customizationEngineEnabled !== true) {
+    activeNavItems = activeNavItems.filter(item => !['Customizations'].includes(item.label));
   }
 
   if (user?.advanceBookingEnabled !== true) {

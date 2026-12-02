@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { customerApi } from '../../services/customerApi';
 import { useSettings } from '@core/context/SettingsContext';
 import { useAuth } from '@core/context/AuthContext';
+import { getColorName } from '@/shared/utils/colorName';
 
 const CHECKOUT_STATE_KEY = 'jalapino_plan_event_checkout';
 
@@ -261,7 +262,7 @@ const EventCheckoutPage = () => {
                                     <div className="flex justify-between gap-4">
                                         <span className="shrink-0 text-slate-500">Booking Date</span>
                                         <span className="font-semibold text-slate-800 text-right">
-                                            {/^d{4}-d{2}-d{2}/.test(String(eventData.date))
+                                            {/^\d{4}-\d{2}-\d{2}/.test(String(eventData.date))
                                                 ? new Date(`${String(eventData.date).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
                                                 : eventData.date}
                                         </span>
@@ -347,8 +348,8 @@ const EventCheckoutPage = () => {
                                             <span className="flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-600 pl-2 mt-0.5">
                                                 🎨 Colors:
                                                 {product.selectedColors.map((c) => (
-                                                    <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
-                                                        <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                    <span key={c} title={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                        <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{getColorName(c)}
                                                     </span>
                                                 ))}
                                             </span>

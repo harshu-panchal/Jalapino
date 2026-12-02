@@ -15,6 +15,7 @@ import { generalBookingApi } from '../../services/generalBookingApi';
 import { eventConfigApi } from '../../services/eventConfigApi';
 import { toast } from 'sonner';
 import axiosInstance from '@core/api/axios';
+import { useLocation as useAppLocation } from '../../context/LocationContext';
 
 const GeneralBookingForm = () => {
     const navigate = useNavigate();
@@ -28,6 +29,8 @@ const GeneralBookingForm = () => {
         { name: '', age: '', gender: 'Male', mobileNumber: '', category: 'Adult' }
     ]);
     const [paymentMethod, setPaymentMethod] = useState('COD');
+    // Physical / QR payment: UTR / transaction ID entered after paying the seller's QR.
+    const [physicalPaymentRef, setPhysicalPaymentRef] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [isSuccess, setIsSuccess] = useState(false);
     const [bookingResult, setBookingResult] = useState(null);
@@ -77,10 +80,14 @@ const GeneralBookingForm = () => {
     const activeVenue = fullVenue || savedVenue || venue;
 
     // Fetch complete product/seller data to ensure fresh cancellation buffer and policies
+    // (customer product API needs lat/lng, else it refuses and old saved settings stay).
+    const { currentLocation } = useAppLocation();
+    const venueLat = currentLocation?.latitude;
+    const venueLng = currentLocation?.longitude;
     useEffect(() => {
         const vId = venue?._id || savedVenue?._id;
         if (!vId) return;
-        axiosInstance.get(`/products/${vId}`)
+        axiosInstance.get(`/products/${vId}`, { params: (venueLat && venueLng) ? { lat: venueLat, lng: venueLng } : {} })
             .then(res => {
                 const p = res.data?.data || res.data?.result || res.data;
                 if (p) {
@@ -89,7 +96,7 @@ const GeneralBookingForm = () => {
                 }
             })
             .catch(err => console.error("Error fetching complete venue seller info:", err));
-    }, [venue?._id, savedVenue?._id]);
+    }, [venue?._id, savedVenue?._id, venueLat, venueLng]);
 
     // Compute dynamic time slots based on ticket or seller settings
     const availableSlots = React.useMemo(() => {
@@ -202,7 +209,8 @@ const GeneralBookingForm = () => {
     // closing 4 PM + buffer 1 hour -> this slot can be booked only till 3 PM.
     const getAdvanceBufferMessage = () => {
         const seller = activeVenue?.sellerId || venue?.sellerId;
-        if (!seller?.advanceBookingBufferEnabled || !bookingDate || !timeSlot) return '';
+        // No slot chosen yet -> check against the shop closing time (same as Plan My Event date check).
+        if (!seller?.advanceBookingBufferEnabled || !bookingDate) return '';
         const buffer = Number(seller.advanceBookingBuffer) || 0;
         if (buffer <= 0) return '';
         const hrs = seller.advanceBookingBufferUnit === 'hours'
@@ -222,7 +230,14 @@ const GeneralBookingForm = () => {
         else checkAt.setHours(Math.floor(checkMin / 60), checkMin % 60, 0, 0);
         if (checkAt.getTime() >= Date.now() + hrs * 60 * 60 * 1000) return '';
         const label = checkMin === null ? 'closing time' : formatTime12h(checkMin);
-        return `Booking closed for this slot. Tickets can be booked only up to ${hrs} hour(s) before ${label}.`;
+        // 25 hours -> "1 day 1 hour", 5 -> "5 hours", 48 -> "2 days"
+        const days = Math.floor(hrs / 24);
+        const restHrs = Math.round((hrs - days * 24) * 100) / 100;
+        const bufferText = [
+            days > 0 ? `${days} ${days === 1 ? 'day' : 'days'}` : '',
+            restHrs > 0 ? `${restHrs} ${restHrs === 1 ? 'hour' : 'hours'}` : '',
+        ].filter(Boolean).join(' ') || `${hrs} hours`;
+        return `Booking closed for this slot. Tickets can be booked only up to ${bufferText} before ${label}.`;
     };
 
     const handleSubmit = async (e) => {
@@ -231,14 +246,15 @@ const GeneralBookingForm = () => {
             toast.error("Please select date and time slot.");
             return;
         }
-        const shopClosedNow = getShopClosedNowMessage();
-        if (shopClosedNow) {
-            toast.error(shopClosedNow);
-            return;
-        }
+        // Buffer time message first (seller profile), then shop closed-now.
         const advanceBufferMsg = getAdvanceBufferMessage();
         if (advanceBufferMsg) {
             toast.error(advanceBufferMsg);
+            return;
+        }
+        const shopClosedNow = getShopClosedNowMessage();
+        if (shopClosedNow) {
+            toast.error(shopClosedNow);
             return;
         }
 
@@ -264,6 +280,11 @@ const GeneralBookingForm = () => {
             }
         }
 
+        if (paymentMethod === 'Physical' && physicalPaymentRef.trim().length < 4) {
+            toast.error('Please pay using the QR code and enter the UTR / Transaction ID.');
+            return;
+        }
+
         setIsLoading(true);
         try {
             const res = await generalBookingApi.createBooking({
@@ -273,6 +294,7 @@ const GeneralBookingForm = () => {
                 timeSlot,
                 members,
                 paymentMethod,
+                ...(paymentMethod === 'Physical' ? { physicalPaymentRef: physicalPaymentRef.trim() } : {}),
                 addons: {
                     decoration: addonDecoration,
                     bridal: addonBridal,
@@ -326,7 +348,9 @@ const GeneralBookingForm = () => {
                 const rzp = new window.Razorpay(options);
                 rzp.open();
             } else {
-                toast.success("Booking placed successfully under COD!");
+                toast.success(paymentMethod === 'Physical'
+                    ? 'Booking submitted! The seller will verify your QR payment and confirm your tickets.'
+                    : "Booking placed successfully under COD!");
                 setBookingResult({
                     bookingId: res.data.result?.bookingId || 'COD-Booking',
                     venueName: venue.name,
@@ -449,7 +473,7 @@ const GeneralBookingForm = () => {
                             </div>
                         )}
                         <div className="flex justify-between items-center text-xs border-t border-slate-200/60 pt-3">
-                            <span className="text-slate-500 font-black">Amount Paid ({bookingResult.paymentMethod})</span>
+                            <span className="text-slate-500 font-black">{bookingResult.paymentMethod === 'Physical' ? 'QR Payment (Verification Pending)' : `Amount Paid (${bookingResult.paymentMethod})`}</span>
                             <span className="text-purple-600 font-black text-sm">₹{bookingResult.totalAmount}</span>
                         </div>
                     </div>
@@ -560,16 +584,16 @@ const GeneralBookingForm = () => {
                                         ))}
                                     </select>
                                 </div>
-                                {getShopClosedNowMessage() && (
-                                    <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
-                                        ⚠️ {getShopClosedNowMessage()}
-                                    </p>
-                                )}
-                                {!getShopClosedNowMessage() && getAdvanceBufferMessage() && (
+                                {/* Buffer time (seller profile) message has priority; else shop closed-now. */}
+                                {getAdvanceBufferMessage() ? (
                                     <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
                                         ⚠️ {getAdvanceBufferMessage()}
                                     </p>
-                                )}
+                                ) : getShopClosedNowMessage() ? (
+                                    <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
+                                        ⚠️ {getShopClosedNowMessage()}
+                                    </p>
+                                ) : null}
                             </div>
                         </div>
                     </div>
@@ -840,6 +864,20 @@ const GeneralBookingForm = () => {
                                 <p className="text-xs font-black text-slate-700">Scan QR Code to Pay</p>
                                 <img src={venue.sellerId.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 object-contain rounded-xl border border-slate-100 bg-white p-2 shadow-sm" />
                                 <p className="text-[10px] text-slate-500 font-medium">Please scan the QR code using any UPI app and confirm booking.</p>
+                            </div>
+                        )}
+
+                        {paymentMethod === 'Physical' && (
+                            <div className="mt-3 space-y-1.5">
+                                <label className="block text-xs font-black uppercase text-slate-500">UTR / Transaction ID *</label>
+                                <input
+                                    type="text"
+                                    value={physicalPaymentRef}
+                                    onChange={(e) => setPhysicalPaymentRef(e.target.value)}
+                                    placeholder="e.g. 412345678901 (from your UPI app after paying)"
+                                    className="w-full px-4 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-purple-600 text-slate-700 bg-white"
+                                />
+                                <p className="text-[10px] text-slate-500 font-medium">Pay ₹{totalAmount} using the seller's QR, then enter the UTR. The seller will verify it and confirm your tickets.</p>
                             </div>
                         )}
 
