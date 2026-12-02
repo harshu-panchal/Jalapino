@@ -3492,16 +3492,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                 <button
                                                                     type="button"
                                                                     aria-label={`Decrease quantity`}
-                                                                    onPointerEnter={(e) => e.pointerType === 'mouse' && startQtyHold({
-                                                                        ...imagePreview.product,
-                                                                        price: modalUnitPrice,
-                                                                        selectedVariant: modalSelectedVariant,
-                                                                        selectedAddOns: combinedAppliedAddOns
-                                                                    }, -1)}
-                                                                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') stopQtyHold(); }}
                                                                     onPointerUp={(e) => {
-                                                                        // Mobile: 1 tap -> qty keeps increasing / decreasing by itself; tap again -> stops.
-                                                                        if (e.pointerType === 'mouse' || e.currentTarget.disabled) return;
+                                                                        // Web + mobile: 1 tap / click -> qty keeps increasing / decreasing by itself; tap again -> stops.
+                                                                        if (e.currentTarget.disabled) return;
                                                                         qtyTouchFiredRef.current = true;
                                                                         if (qtyAutoDirRef.current === -1) { stopQtyHold(); return; }
                                                                         handleProductQuantityChange({
@@ -3541,16 +3534,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                 <button
                                                                     type="button"
                                                                     aria-label={`Increase quantity`}
-                                                                    onPointerEnter={(e) => e.pointerType === 'mouse' && startQtyHold({
-                                                                        ...imagePreview.product,
-                                                                        price: modalUnitPrice,
-                                                                        selectedVariant: modalSelectedVariant,
-                                                                        selectedAddOns: combinedAppliedAddOns
-                                                                    }, 1)}
-                                                                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') stopQtyHold(); }}
                                                                     onPointerUp={(e) => {
-                                                                        // Mobile: 1 tap -> qty keeps increasing / decreasing by itself; tap again -> stops.
-                                                                        if (e.pointerType === 'mouse' || e.currentTarget.disabled) return;
+                                                                        // Web + mobile: 1 tap / click -> qty keeps increasing / decreasing by itself; tap again -> stops.
+                                                                        if (e.currentTarget.disabled) return;
                                                                         qtyTouchFiredRef.current = true;
                                                                         if (qtyAutoDirRef.current === 1) { stopQtyHold(); return; }
                                                                         handleProductQuantityChange({
