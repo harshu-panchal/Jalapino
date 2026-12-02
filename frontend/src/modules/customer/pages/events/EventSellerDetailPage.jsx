@@ -613,7 +613,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             qtyHoldTimerRef.current = null;
         }
     };
-    const startQtyHold = (product, change) => {
+    // Mobile: no mouse -> press & hold the button (same auto increase / decrease).
+    const qtyTouchFiredRef = useRef(false);
+    const startQtyHold = (product, change, fromTouch = false) => {
         stopQtyHold();
         const variantKey = product.selectedVariant?.sku || product.selectedVariant?.name || 'default';
         const getQty = () => {
@@ -631,6 +633,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     if (capConfig && capConfig.maximum > 0 && getBookedVariantUsage(product, product.selectedVariant) + qty >= capConfig.maximum) { stopQtyHold(); return; }
                 }
                 lastQty = qty;
+                if (fromTouch) qtyTouchFiredRef.current = true;
                 handleProductQuantityChange(product, change);
                 tick(150);
             }, delay);
@@ -3049,6 +3052,16 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             👥 Capacity: Min = {cap.minimum}, Max = {cap.maximum > 0 ? cap.maximum : 'No limit'}
                                                         </span>
                                                     )}
+                                                    {Array.isArray(product.selectedColors) && product.selectedColors.length > 0 && (
+                                                        <span className="flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-600 mt-0.5">
+                                                            🎨 Colors:
+                                                            {product.selectedColors.map((c) => (
+                                                                <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                                    <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                                </span>
+                                                            ))}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <span className="flex items-center gap-2 font-semibold">
                                                     {pricing.hasSalePrice && lineOriginalTotal > lineTotal && (
@@ -3453,12 +3466,25 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         selectedAddOns: combinedAppliedAddOns
                                                                     }, -1)}
                                                                     onPointerLeave={stopQtyHold}
-                                                                    onClick={() => handleProductQuantityChange({
+                                                                    onPointerDown={(e) => { if (e.pointerType !== 'mouse') { qtyTouchFiredRef.current = false; startQtyHold({
                                                                         ...imagePreview.product,
                                                                         price: modalUnitPrice,
                                                                         selectedVariant: modalSelectedVariant,
                                                                         selectedAddOns: combinedAppliedAddOns
-                                                                    }, -1)}
+                                                                    }, -1, true); } }}
+                                                                    onPointerUp={(e) => { if (e.pointerType !== 'mouse') stopQtyHold(); }}
+                                                                    onPointerCancel={stopQtyHold}
+                                                                    onContextMenu={(e) => e.preventDefault()}
+                                                                    style={{ touchAction: 'manipulation', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
+                                                                    onClick={() => {
+                                                                        if (qtyTouchFiredRef.current) { qtyTouchFiredRef.current = false; return; }
+                                                                        handleProductQuantityChange({
+                                                                        ...imagePreview.product,
+                                                                        price: modalUnitPrice,
+                                                                        selectedVariant: modalSelectedVariant,
+                                                                        selectedAddOns: combinedAppliedAddOns
+                                                                    }, -1);
+                                                                    }}
                                                                     className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-purple-700 hover:bg-purple-100 transition-colors shadow-sm"
                                                                 >
                                                                     <RemoveIcon fontSize="small" />
@@ -3476,18 +3502,31 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         selectedAddOns: combinedAppliedAddOns
                                                                     }, 1)}
                                                                     onPointerLeave={stopQtyHold}
+                                                                    onPointerDown={(e) => { if (e.pointerType !== 'mouse') { qtyTouchFiredRef.current = false; startQtyHold({
+                                                                        ...imagePreview.product,
+                                                                        price: modalUnitPrice,
+                                                                        selectedVariant: modalSelectedVariant,
+                                                                        selectedAddOns: combinedAppliedAddOns
+                                                                    }, 1, true); } }}
+                                                                    onPointerUp={(e) => { if (e.pointerType !== 'mouse') stopQtyHold(); }}
+                                                                    onPointerCancel={stopQtyHold}
+                                                                    onContextMenu={(e) => e.preventDefault()}
+                                                                    style={{ touchAction: 'manipulation', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
                                                                     disabled={(() => {
                                                                         const capConfig = getProductCapacityConfig(imagePreview.product, modalSelectedVariant);
                                                                         const bookedUsage = getBookedVariantUsage(imagePreview.product, modalSelectedVariant);
                                                                         if (capConfig && capConfig.maximum > 0 && bookedUsage + itemQuantity >= capConfig.maximum) return true;
                                                                         return false;
                                                                     })()}
-                                                                    onClick={() => handleProductQuantityChange({
+                                                                    onClick={() => {
+                                                                        if (qtyTouchFiredRef.current) { qtyTouchFiredRef.current = false; return; }
+                                                                        handleProductQuantityChange({
                                                                         ...imagePreview.product,
                                                                         price: modalUnitPrice,
                                                                         selectedVariant: modalSelectedVariant,
                                                                         selectedAddOns: combinedAppliedAddOns
-                                                                    }, 1)}
+                                                                    }, 1);
+                                                                    }}
                                                                     className={`flex h-8 w-8 items-center justify-center rounded-lg transition-all shadow-sm ${(() => {
                                                                         const capConfig = getProductCapacityConfig(imagePreview.product, modalSelectedVariant);
                                                                         const bookedUsage = getBookedVariantUsage(imagePreview.product, modalSelectedVariant);

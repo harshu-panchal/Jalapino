@@ -368,13 +368,11 @@ const EventReservations = () => {
         if (res.status === 'completed') {
             return { label: 'COMPLETED', color: 'bg-blue-100 text-blue-700 border-blue-200' };
         }
-        // CONFIRMED only after the seller accepted AND the customer paid (advance / full,
-        // or COD booking confirmed by the customer). Accepted but not paid -> still REQUESTED.
+        // CONFIRMED only after the seller accepted AND the payment is received (online advance /
+        // full, or COD cash saved by the seller). COD not received yet -> still REQUESTED.
         const payStatus = String(res.paymentStatus || '').toUpperCase();
-        const overall = String(res.overallStatus || '').toUpperCase();
         const customerPaid = Number(res.amountPaid) > 0
-            || payStatus === 'ADVANCE_PAID' || payStatus === 'PAID'
-            || (String(res.paymentMode || '').toUpperCase() === 'COD' && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(overall));
+            || payStatus === 'ADVANCE_PAID' || payStatus === 'PAID';
         if (res.status === 'confirmed' && customerPaid) {
             return { label: 'CONFIRMED', color: 'bg-green-100 text-green-700 border-green-200' };
         }
@@ -570,7 +568,7 @@ const EventReservations = () => {
                                             )}
 
                                             {/* Save COD Paid - COD only, after "Mark as Completed" */}
-                                            {paymentBadge.isPendingCOD && res.status === 'completed' && (
+                                            {paymentBadge.isPendingCOD && (res.status === 'completed' || !(getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt)) && (
                                                 <button
                                                     onClick={(e) => {
                                                         e.stopPropagation();
@@ -724,7 +722,7 @@ const EventReservations = () => {
                                                 Save Advance Paid (₹{getSecondAmount(selectedRes).value.toLocaleString('en-IN')} Cash)
                                             </button>
                                         )}
-                                        {getPaymentBadge(selectedRes).isPendingCOD && selectedRes.status === 'completed' && (
+                                        {getPaymentBadge(selectedRes).isPendingCOD && (selectedRes.status === 'completed' || !(getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0))) && (
                                             <button
                                                 onClick={() => handleConfirmCOD(selectedRes._id)}
                                                 disabled={loadingResId === selectedRes._id}
@@ -833,6 +831,16 @@ const EventReservations = () => {
                                                     {p.selectedAddOns.map((ad, aIdx) => (
                                                         <span key={aIdx} className="text-[10px] bg-purple-50 text-purple-700 border border-purple-200 px-1.5 py-0.2 rounded font-semibold">
                                                             + {ad.name} (₹{ad.price})
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {Array.isArray(p.selectedColors) && p.selectedColors.length > 0 && (
+                                                <div className="flex flex-wrap items-center gap-1 mt-1.5 pl-1 text-[10px] font-bold text-slate-600">
+                                                    🎨 Colors:
+                                                    {p.selectedColors.map((c) => (
+                                                        <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                            <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
                                                         </span>
                                                     ))}
                                                 </div>

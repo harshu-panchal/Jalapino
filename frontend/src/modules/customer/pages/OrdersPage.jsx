@@ -1137,6 +1137,16 @@ const OrdersPage = () => {
                                                 </div>
                                                 <div className="pl-2 text-[10px] font-semibold text-slate-500">({product.quantity || 1} × ₹{Number(product.price || product.unitPrice || 0).toLocaleString('en-IN')})</div>
                                                 {product.selectedAddOns?.length > 0 && <div className="pl-2 text-[10px] text-purple-700">Add-ons: {product.selectedAddOns.map(addOn => `${addOn.name} (₹${addOn.price})`).join(', ')}</div>}
+                                                {Array.isArray(product.selectedColors) && product.selectedColors.length > 0 && (
+                                                    <div className="pl-2 mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-600">
+                                                        🎨 Colors:
+                                                        {product.selectedColors.map((c) => (
+                                                            <span key={c} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1 py-0.5 bg-white">
+                                                                <span className="w-2.5 h-2.5 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
                                                 {(String(product.cancellationPolicy || '').trim() !== '' || (product.cancellationRules || []).length > 0) && (
                                                     <div className="mt-1 ml-2 rounded-md border border-rose-100 bg-rose-50/70 px-2 py-1 text-[10px] text-rose-800 whitespace-pre-line">
                                                         <span className="font-bold uppercase tracking-wider">Cancellation & Refund: </span>
