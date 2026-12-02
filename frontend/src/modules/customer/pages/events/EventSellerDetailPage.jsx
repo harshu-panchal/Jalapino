@@ -607,13 +607,20 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     // Product popup +/-: mouse ko button par rakhne se qty apne aap badhti/ghatti hai, hatane par ruk jaati hai.
     const qtyHoldTimerRef = useRef(null);
     const selectedProductsRef = useRef([]);
+    // Mobile auto mode: which button (+1 / -1) is running after a tap (null = stopped).
+    const qtyAutoDirRef = useRef(null);
+    const [qtyAutoDir, setQtyAutoDir] = useState(null);
     const stopQtyHold = () => {
         if (qtyHoldTimerRef.current) {
             clearTimeout(qtyHoldTimerRef.current);
             qtyHoldTimerRef.current = null;
         }
+        if (qtyAutoDirRef.current !== null) {
+            qtyAutoDirRef.current = null;
+            setQtyAutoDir(null);
+        }
     };
-    // Mobile: no mouse -> press & hold the button (same auto increase / decrease).
+    // Mobile: no mouse -> 1 tap starts auto increase / decrease, next tap stops (skips the extra click).
     const qtyTouchFiredRef = useRef(false);
     const startQtyHold = (product, change, fromTouch = false) => {
         stopQtyHold();
@@ -3465,14 +3472,27 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         selectedVariant: modalSelectedVariant,
                                                                         selectedAddOns: combinedAppliedAddOns
                                                                     }, -1)}
-                                                                    onPointerLeave={stopQtyHold}
-                                                                    onPointerDown={(e) => { if (e.pointerType !== 'mouse') { qtyTouchFiredRef.current = false; startQtyHold({
+                                                                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') stopQtyHold(); }}
+                                                                    onPointerUp={(e) => {
+                                                                        // Mobile: 1 tap -> qty keeps increasing / decreasing by itself; tap again -> stops.
+                                                                        if (e.pointerType === 'mouse' || e.currentTarget.disabled) return;
+                                                                        qtyTouchFiredRef.current = true;
+                                                                        if (qtyAutoDirRef.current === -1) { stopQtyHold(); return; }
+                                                                        handleProductQuantityChange({
                                                                         ...imagePreview.product,
                                                                         price: modalUnitPrice,
                                                                         selectedVariant: modalSelectedVariant,
                                                                         selectedAddOns: combinedAppliedAddOns
-                                                                    }, -1, true); } }}
-                                                                    onPointerUp={(e) => { if (e.pointerType !== 'mouse') stopQtyHold(); }}
+                                                                    }, -1);
+                                                                        startQtyHold({
+                                                                        ...imagePreview.product,
+                                                                        price: modalUnitPrice,
+                                                                        selectedVariant: modalSelectedVariant,
+                                                                        selectedAddOns: combinedAppliedAddOns
+                                                                    }, -1);
+                                                                        qtyAutoDirRef.current = -1;
+                                                                        setQtyAutoDir(-1);
+                                                                    }}
                                                                     onPointerCancel={stopQtyHold}
                                                                     onContextMenu={(e) => e.preventDefault()}
                                                                     style={{ touchAction: 'manipulation', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
@@ -3485,7 +3505,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         selectedAddOns: combinedAppliedAddOns
                                                                     }, -1);
                                                                     }}
-                                                                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-purple-700 hover:bg-purple-100 transition-colors shadow-sm"
+                                                                    className={`flex h-8 w-8 items-center justify-center rounded-lg bg-white text-purple-700 hover:bg-purple-100 transition-colors shadow-sm ${qtyAutoDir === -1 ? 'ring-2 ring-purple-500' : ''}`}
                                                                 >
                                                                     <RemoveIcon fontSize="small" />
                                                                 </button>
@@ -3501,14 +3521,27 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         selectedVariant: modalSelectedVariant,
                                                                         selectedAddOns: combinedAppliedAddOns
                                                                     }, 1)}
-                                                                    onPointerLeave={stopQtyHold}
-                                                                    onPointerDown={(e) => { if (e.pointerType !== 'mouse') { qtyTouchFiredRef.current = false; startQtyHold({
+                                                                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') stopQtyHold(); }}
+                                                                    onPointerUp={(e) => {
+                                                                        // Mobile: 1 tap -> qty keeps increasing / decreasing by itself; tap again -> stops.
+                                                                        if (e.pointerType === 'mouse' || e.currentTarget.disabled) return;
+                                                                        qtyTouchFiredRef.current = true;
+                                                                        if (qtyAutoDirRef.current === 1) { stopQtyHold(); return; }
+                                                                        handleProductQuantityChange({
                                                                         ...imagePreview.product,
                                                                         price: modalUnitPrice,
                                                                         selectedVariant: modalSelectedVariant,
                                                                         selectedAddOns: combinedAppliedAddOns
-                                                                    }, 1, true); } }}
-                                                                    onPointerUp={(e) => { if (e.pointerType !== 'mouse') stopQtyHold(); }}
+                                                                    }, 1);
+                                                                        startQtyHold({
+                                                                        ...imagePreview.product,
+                                                                        price: modalUnitPrice,
+                                                                        selectedVariant: modalSelectedVariant,
+                                                                        selectedAddOns: combinedAppliedAddOns
+                                                                    }, 1);
+                                                                        qtyAutoDirRef.current = 1;
+                                                                        setQtyAutoDir(1);
+                                                                    }}
                                                                     onPointerCancel={stopQtyHold}
                                                                     onContextMenu={(e) => e.preventDefault()}
                                                                     style={{ touchAction: 'manipulation', WebkitUserSelect: 'none', userSelect: 'none', WebkitTouchCallout: 'none' }}
@@ -3535,7 +3568,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         }
                                                                         return 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white hover:from-purple-700 hover:to-indigo-700';
                                                                     })()
-                                                                        }`}
+                                                                        } ${qtyAutoDir === 1 ? 'ring-2 ring-purple-300 ring-offset-1' : ''}`}
                                                                 >
                                                                     <AddIcon fontSize="small" />
                                                                 </button>
