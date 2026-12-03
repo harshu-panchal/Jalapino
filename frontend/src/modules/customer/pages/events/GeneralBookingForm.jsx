@@ -202,12 +202,25 @@ const GeneralBookingForm = () => {
         if (bookingDate && bookingDate !== todayStr) return '';
         const nowMin = now.getHours() * 60 + now.getMinutes();
         if (nowMin >= openMin && nowMin < closeMin) return '';
+        // Shop not open yet today + seller buffer: say the exact booking window in one line
+        // (opening time till closing time minus buffer), so only one message is shown.
+        if (nowMin < openMin && seller.advanceBookingBufferEnabled && Number(seller.advanceBookingBuffer) > 0) {
+            const hrs = seller.advanceBookingBufferUnit === 'hours'
+                ? Number(seller.advanceBookingBuffer)
+                : Number(seller.advanceBookingBuffer) * 24 + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
+            const lastMin = Math.round(closeMin - hrs * 60);
+            if (lastMin > openMin) {
+                return `Shop is closed right now. Today's tickets can be booked from ${formatTime12h(openMin)} till ${formatTime12h(lastMin)}.`;
+            }
+        }
         return `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`;
     };
 
     // Seller profile advance-booking buffer (same as Plan My Event / backend):
     // closing 4 PM + buffer 1 hour -> this slot can be booked only till 3 PM.
-    const getAdvanceBufferMessage = () => {
+    // infoOnly = true -> always returns the info line "Booking for this date open till ..."
+    // (same calculation, from the seller's DB settings); used only to show, not to block.
+    const getAdvanceBufferMessage = (infoOnly = false) => {
         const seller = activeVenue?.sellerId || venue?.sellerId;
         // No slot chosen yet -> check against the shop closing time (same as Plan My Event date check).
         if (!seller?.advanceBookingBufferEnabled || !bookingDate) return '';
@@ -228,7 +241,6 @@ const GeneralBookingForm = () => {
         if (Number.isNaN(checkAt.getTime())) return '';
         if (checkMin === null) checkAt.setHours(23, 59, 59, 999);
         else checkAt.setHours(Math.floor(checkMin / 60), checkMin % 60, 0, 0);
-        if (checkAt.getTime() >= Date.now() + hrs * 60 * 60 * 1000) return '';
         const label = checkMin === null ? 'closing time' : formatTime12h(checkMin);
         // 25 hours -> "1 day 1 hour", 5 -> "5 hours", 48 -> "2 days"
         const days = Math.floor(hrs / 24);
@@ -237,6 +249,16 @@ const GeneralBookingForm = () => {
             days > 0 ? `${days} ${days === 1 ? 'day' : 'days'}` : '',
             restHrs > 0 ? `${restHrs} ${restHrs === 1 ? 'hour' : 'hours'}` : '',
         ].filter(Boolean).join(' ') || `${hrs} hours`;
+        if (infoOnly) {
+            // Last moment this date / slot can be booked = slot end (or closing time) minus the buffer.
+            const lastAt = new Date(checkAt.getTime() - hrs * 60 * 60 * 1000);
+            const now = new Date();
+            const sameDay = lastAt.toDateString() === now.toDateString();
+            const lastTime = formatTime12h(lastAt.getHours() * 60 + lastAt.getMinutes());
+            const lastDate = sameDay ? 'today' : lastAt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+            return `Booking for this date is open till ${lastDate} ${lastTime} (${label} – ${bufferText} buffer).`;
+        }
+        if (checkAt.getTime() >= Date.now() + hrs * 60 * 60 * 1000) return '';
         return `Booking closed for this slot. Tickets can be booked only up to ${bufferText} before ${label}.`;
     };
 
@@ -584,6 +606,12 @@ const GeneralBookingForm = () => {
                                         ))}
                                     </select>
                                 </div>
+                                {/* Info: till when this date can be booked (seller's buffer, from DB) - only when there is no error below */}
+                                {!getAdvanceBufferMessage() && !getShopClosedNowMessage() && getAdvanceBufferMessage(true) && (
+                                    <p className="text-[11px] font-semibold text-purple-700 mt-1 flex items-center gap-1">
+                                        ⏰ {getAdvanceBufferMessage(true)}
+                                    </p>
+                                )}
                                 {/* Buffer time (seller profile) message has priority; else shop closed-now. */}
                                 {getAdvanceBufferMessage() ? (
                                     <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
