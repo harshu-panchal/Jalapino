@@ -7,6 +7,7 @@ import SellerCalendar from '../models/event/SellerCalendar.js';
 import Seller from '../models/seller.js';
 import Product from '../models/product.js';
 import EventCategory from '../models/event/EventCategory.js';
+import CustomizationRequest from '../models/event/CustomizationRequest.js';
 import handleResponse from '../utils/helper.js';
 import { emitSellerNotification, emitCustomerNotification } from '../modules/notifications/notification.service.js';
 import { getBookingStart, isBookingWithinAdvanceNotice, parseTimeToMinutes, getEventEndIST, getEventStartIST as getSlotStartIST, formatIST, isEventBookingCalendarLocked } from '../utils/advanceBooking.js';
@@ -97,6 +98,18 @@ export const findEventCapacityConflict = async ({ seller, sellerId, eventDateStr
                 )))
             ))
             : bookingsOnDate;
+
+        // A PAID Customization request also holds this seller's date + time slot
+        // (read-only check; nothing else in the booking flow changes).
+        const paidCustomizationsOnDate = await CustomizationRequest.find({
+            seller: sellerId,
+            eventDate: { $gte: startOfDay, $lt: endOfDay },
+            status: { $in: ['CONFIRMED', 'COMPLETED'] },
+        }).select('eventTime amountPaid paymentStatus').lean();
+        if (paidCustomizationsOnDate.some(c => ((Number(c.amountPaid) || 0) > 0 || ['ADVANCE_PAID', 'PAID'].includes(c.paymentStatus))
+            && (!requestedTime || String(c.eventTime || '').trim() === requestedTime))) {
+            return { error: 'This date/slot is already booked. Please choose another date or time.', selectedShop };
+        }
 
         // Shop capacity is independent from product/variant capacity. A booking
         // consumes one slot of the selected shop, regardless of which variant
@@ -1406,6 +1419,16 @@ export const getSellerBookedSlots = async (req, res) => {
         if (venueAvailability && Array.isArray(venueAvailability.bookedSlots)) {
             venueAvailability.bookedSlots.forEach(s => bookedSlots.add(s));
         }
+
+        // Slots held by PAID Customization requests show as booked too.
+        const paidCustomizations = await CustomizationRequest.find({
+            seller: sellerId,
+            eventDate: { $gte: startOfDay, $lte: endOfDay },
+            status: { $in: ['CONFIRMED', 'COMPLETED'] },
+        }).select('eventTime amountPaid paymentStatus').lean();
+        paidCustomizations
+            .filter(c => (Number(c.amountPaid) || 0) > 0 || ['ADVANCE_PAID', 'PAID'].includes(c.paymentStatus))
+            .forEach(c => { if (String(c.eventTime || '').trim()) bookedSlots.add(String(c.eventTime).trim()); });
 
         const normalizedRequestedCode = String(uniqueCode || '').trim().toUpperCase();
         const requestedCodeUsage = variantUsageBySlot[normalizedRequestedCode] || {};

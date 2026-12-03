@@ -843,22 +843,22 @@ const GeneralBookingForm = () => {
                         </div>
                     )}
 
-                    {/* Payment Option Selection */}
+                    {/* Payment Option Selection (seller settings from the fresh venue data, not the list copy) */}
                     <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4">
                         <h3 className="text-sm font-black text-slate-800 flex items-center gap-1.5">
                             <CurrencyRupeeIcon className="text-purple-600" fontSize="small" />
                             Payment Method
                         </h3>
                         <div className={`grid gap-4 ${[
-                            venue.sellerId?.acceptsCOD !== false,
-                            venue.sellerId?.acceptsRazorpay !== false,
-                            venue.sellerId?.physicalPaymentEnabled
+                            activeVenue?.sellerId?.acceptsCOD !== false,
+                            activeVenue?.sellerId?.acceptsRazorpay !== false,
+                            activeVenue?.sellerId?.physicalPaymentEnabled
                         ].filter(Boolean).length === 3 ? 'grid-cols-3' : [
-                            venue.sellerId?.acceptsCOD !== false,
-                            venue.sellerId?.acceptsRazorpay !== false,
-                            venue.sellerId?.physicalPaymentEnabled
+                            activeVenue?.sellerId?.acceptsCOD !== false,
+                            activeVenue?.sellerId?.acceptsRazorpay !== false,
+                            activeVenue?.sellerId?.physicalPaymentEnabled
                         ].filter(Boolean).length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                            {venue.sellerId?.acceptsCOD !== false && (
+                            {activeVenue?.sellerId?.acceptsCOD !== false && (
                                 <div 
                                     onClick={() => setPaymentMethod('COD')}
                                     className={`p-4 border-2 rounded-2xl cursor-pointer text-center transition-all ${paymentMethod === 'COD' ? 'border-purple-600 bg-purple-50/30' : 'border-slate-100 hover:bg-slate-50'}`}
@@ -867,7 +867,7 @@ const GeneralBookingForm = () => {
                                     <p className="text-[10px] text-slate-500 font-bold mt-1">Cash on Delivery</p>
                                 </div>
                             )}
-                            {venue.sellerId?.acceptsRazorpay !== false && (
+                            {activeVenue?.sellerId?.acceptsRazorpay !== false && (
                                 <div 
                                     onClick={() => setPaymentMethod('Razorpay')}
                                     className={`p-4 border-2 rounded-2xl cursor-pointer text-center transition-all ${paymentMethod === 'Razorpay' ? 'border-purple-600 bg-purple-50/30' : 'border-slate-100 hover:bg-slate-50'}`}
@@ -876,7 +876,7 @@ const GeneralBookingForm = () => {
                                     <p className="text-[10px] text-slate-500 font-bold mt-1">Razorpay / UPI / Cards</p>
                                 </div>
                             )}
-                            {venue.sellerId?.physicalPaymentEnabled && (
+                            {activeVenue?.sellerId?.physicalPaymentEnabled && (
                                 <div 
                                     onClick={() => setPaymentMethod('Physical')}
                                     className={`p-4 border-2 rounded-2xl cursor-pointer text-center transition-all ${paymentMethod === 'Physical' ? 'border-purple-600 bg-purple-50/30' : 'border-slate-100 hover:bg-slate-50'}`}
@@ -887,10 +887,10 @@ const GeneralBookingForm = () => {
                             )}
                         </div>
 
-                        {paymentMethod === 'Physical' && venue.sellerId?.paymentQrCode && (
+                        {paymentMethod === 'Physical' && activeVenue?.sellerId?.paymentQrCode && (
                             <div className="mt-4 border border-dashed border-purple-200 rounded-2xl p-4 bg-purple-50/10 text-center space-y-2">
                                 <p className="text-xs font-black text-slate-700">Scan QR Code to Pay</p>
-                                <img src={venue.sellerId.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 object-contain rounded-xl border border-slate-100 bg-white p-2 shadow-sm" />
+                                <img src={activeVenue.sellerId.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 object-contain rounded-xl border border-slate-100 bg-white p-2 shadow-sm" />
                                 <p className="text-[10px] text-slate-500 font-medium">Please scan the QR code using any UPI app and confirm booking.</p>
                             </div>
                         )}

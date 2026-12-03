@@ -15,6 +15,7 @@ const STATUS = {
     REVISION_REQUESTED: ['Revision Requested', 'bg-amber-50 text-amber-700 border-amber-200'],
     APPROVED: ['Approved · Payment Pending', 'bg-purple-50 text-purple-700 border-purple-200'],
     CONFIRMED: ['Confirmed', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+    COMPLETED: ['Completed', 'bg-blue-50 text-blue-700 border-blue-200'],
     REJECTED: ['Declined by Seller', 'bg-rose-50 text-rose-700 border-rose-200'],
     CANCELLED: ['Cancelled', 'bg-slate-100 text-slate-600 border-slate-200'],
 };
@@ -132,7 +133,9 @@ const CustomizationRequestsList = () => {
         <div className="space-y-3">
             <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">Customization Requests</h3>
             {items.map((r) => {
-                const [label, color] = STATUS[r.status] || [r.status, 'bg-slate-100 text-slate-600 border-slate-200'];
+                // COD: stays "Requested" until the seller saves the cash (same as bookings).
+                        const codWaiting = r.status === 'CONFIRMED' && r.paymentMode === 'COD' && !((Number(r.amountPaid) || 0) > 0);
+                        const [label, color] = codWaiting ? ['Requested', 'bg-amber-50 text-amber-700 border-amber-200'] : (STATUS[r.status] || [r.status, 'bg-slate-100 text-slate-600 border-slate-200']);
                 const d = r.details || {};
                 const total = Number(r.quotation?.amount) || 0;
                 const pct = Number(r.advancePaymentPercentage) || 0;
@@ -161,6 +164,13 @@ const CustomizationRequestsList = () => {
                             <span className={`text-[10px] font-bold px-2 py-1 rounded-md border shrink-0 ${color}`}>{label}</span>
                         </div>
 
+                        {/* Booking Date & Time Slot (same as a booking card) */}
+                        {r.eventDate && (
+                            <p className="mt-2 text-xs text-slate-500">
+                                <span className="font-semibold text-slate-600">Booking Date:</span> {new Date(r.eventDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                                {r.eventTime ? <><br /><span className="font-semibold text-slate-600">Booking Time Slot:</span> {r.eventTime}</> : null}
+                            </p>
+                        )}
                         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">
                             {d.decorationType && <p><span className="font-bold text-slate-500">Decoration:</span> {d.decorationType}</p>}
                             {d.theme && <p><span className="font-bold text-slate-500">Theme:</span> {d.theme}</p>}
@@ -210,7 +220,7 @@ const CustomizationRequestsList = () => {
                             </div>
                         )}
 
-                        {r.status === 'CONFIRMED' && (
+                        {['CONFIRMED', 'COMPLETED'].includes(r.status) && (
                             <>
                                 <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
                                     {rows.map(([l, v, c]) => (

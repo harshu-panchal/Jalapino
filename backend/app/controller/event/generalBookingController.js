@@ -7,7 +7,7 @@ import handleResponse from '../../utils/helper.js';
 import { parseTimeToMinutes, isBookingWithinAdvanceNotice, getAdvanceNoticeCheckAt, getAdvanceBookingHours } from '../../utils/advanceBooking.js';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
-import { notify } from '../../modules/notifications/notification.service.js';
+import { notify, emitSellerNotification } from '../../modules/notifications/notification.service.js';
 import { NOTIFICATION_EVENTS } from '../../modules/notifications/notification.constants.js';
 
 // Helper to generate Unique Ticket ID and Secure QR Token
@@ -212,14 +212,16 @@ export const createBooking = async (req, res) => {
         });
       }
 
-      await Notification.create({
-        recipient: venue.sellerId,
-        recipientModel: 'Seller',
-        title: 'QR Payment - Verify',
-        message: `New ticket booking (${booking.totalMembers} member(s), ₹${totalAmount}) paid by QR. UTR: ${physicalPaymentRef}. Please verify the payment.`,
-        type: 'alert',
-        data: { bookingId: booking._id, ticketBookingId: booking._id, kind: 'TICKET_QR_VERIFY' }
-      }).catch(err => console.error('Seller notification failed', err));
+      // Live notification to the seller (saved in DB + socket, same system as event booking alerts).
+      try {
+        emitSellerNotification(NOTIFICATION_EVENTS.EVENT_BOOKING_PAYMENT_RECEIVED, {
+          userId: venue.sellerId,
+          bookingId: booking._id,
+          title: 'QR Payment - Verify',
+          message: `New ticket booking (${booking.totalMembers} member(s), ₹${totalAmount}) paid by QR. UTR: ${physicalPaymentRef}. Please verify the payment.`,
+          data: { ticketBookingId: String(booking._id), kind: 'TICKET_QR_VERIFY', link: `/seller/event-dashboard?ticket=${booking._id}` },
+        });
+      } catch (err) { console.error('Seller notification failed', err); }
 
       return handleResponse(res, 201, 'Booking submitted. The seller will verify your QR payment.', booking);
     }

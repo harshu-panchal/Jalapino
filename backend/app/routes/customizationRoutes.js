@@ -11,6 +11,7 @@ import {
     sendCustomizationQuotation,
     rejectCustomizationRequest,
     confirmCustomizationCOD,
+    completeCustomizationRequest,
 } from '../controller/customizationController.js';
 
 // Customization & Quotation (separate from event bookings)
@@ -21,6 +22,7 @@ router.get('/seller/list', verifyToken, allowRoles('seller'), getSellerCustomiza
 router.put('/seller/:id/quotation', verifyToken, allowRoles('seller'), sendCustomizationQuotation);
 router.put('/seller/:id/reject', verifyToken, allowRoles('seller'), rejectCustomizationRequest);
 router.put('/seller/:id/cod-paid', verifyToken, allowRoles('seller'), confirmCustomizationCOD);
+router.put('/seller/:id/complete', verifyToken, allowRoles('seller'), completeCustomizationRequest);
 
 // Customer
 router.post('/', verifyToken, createCustomizationRequest);

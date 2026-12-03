@@ -17,12 +17,17 @@ const customizationRequestSchema = new mongoose.Schema({
         referencePhotoUrl: { type: String, trim: true },
         notes: { type: String, trim: true },
     },
+    // Booking date & time slot the customer chose (same as a booking). A PAID customization
+    // holds this seller's date + time slot (no normal booking / other customization there).
+    eventDate: { type: Date, index: true },
+    eventTime: { type: String, trim: true },
     status: {
         type: String,
-        enum: ['REQUESTED', 'QUOTED', 'REVISION_REQUESTED', 'APPROVED', 'CONFIRMED', 'REJECTED', 'CANCELLED'],
+        enum: ['REQUESTED', 'QUOTED', 'REVISION_REQUESTED', 'APPROVED', 'CONFIRMED', 'COMPLETED', 'REJECTED', 'CANCELLED'],
         default: 'REQUESTED',
         index: true,
     },
+    completedAt: { type: Date },
     quotation: {
         amount: { type: Number },
         note: { type: String, trim: true },

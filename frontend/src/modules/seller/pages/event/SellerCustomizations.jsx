@@ -14,10 +14,27 @@ const STATUS = {
     REVISION_REQUESTED: ['Revision Requested', 'bg-amber-100 text-amber-800 border-amber-200'],
     APPROVED: ['Approved · Awaiting Payment', 'bg-purple-100 text-purple-800 border-purple-200'],
     CONFIRMED: ['Confirmed', 'bg-emerald-100 text-emerald-800 border-emerald-200'],
+    COMPLETED: ['Completed', 'bg-blue-100 text-blue-800 border-blue-200'],
     REJECTED: ['Rejected', 'bg-rose-100 text-rose-800 border-rose-200'],
     CANCELLED: ['Cancelled', 'bg-slate-100 text-slate-600 border-slate-200'],
 };
 const rs = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+// When the booked slot starts (date + start of "10:30 AM - 4:00 PM" / "16:30"), India time.
+const slotStartOf = (r) => {
+    if (!r?.eventDate) return null;
+    const dateStr = new Date(r.eventDate).toISOString().slice(0, 10);
+    const first = String(r.eventTime || '').split('-')[0].trim();
+    const m = first.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+    let h = 0; let min = 0;
+    if (m) {
+        h = parseInt(m[1], 10); min = parseInt(m[2] || '0', 10);
+        const ap = (m[3] || '').toUpperCase();
+        if (ap === 'PM' && h < 12) h += 12;
+        if (ap === 'AM' && h === 12) h = 0;
+    }
+    const d = new Date(`${dateStr}T${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}:00+05:30`);
+    return Number.isNaN(d.getTime()) ? null : d;
+};
 
 const SellerCustomizations = () => {
     const focusId = new URLSearchParams(window.location.search).get('id');
@@ -74,6 +91,7 @@ const SellerCustomizations = () => {
         run(r, () => axiosInstance.put(`/customizations/seller/${r._id}/reject`, { note }), 'Request rejected');
     };
     const saveCash = (r, part) => run(r, () => axiosInstance.put(`/customizations/seller/${r._id}/cod-paid`, part ? { part } : {}), 'Cash payment saved');
+    const markCompleted = (r) => run(r, () => axiosInstance.put(`/customizations/seller/${r._id}/complete`), 'Marked as completed');
 
     if (loading) return <div className="p-10 text-center text-slate-500 font-semibold">Loading…</div>;
 
@@ -89,7 +107,9 @@ const SellerCustomizations = () => {
             ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {items.map((r) => {
-                        const [label, color] = STATUS[r.status] || [r.status, 'bg-slate-100 text-slate-600 border-slate-200'];
+                        // COD: stays "Requested" until the seller saves the cash (same as bookings).
+                        const codWaiting = r.status === 'CONFIRMED' && r.paymentMode === 'COD' && !((Number(r.amountPaid) || 0) > 0);
+                        const [label, color] = codWaiting ? ['Requested', 'bg-amber-50 text-amber-700 border-amber-200'] : (STATUS[r.status] || [r.status, 'bg-slate-100 text-slate-600 border-slate-200']);
                         const d = r.details || {};
                         const total = Number(r.quotation?.amount) || 0;
                         const pct = Number(r.advancePaymentPercentage) || 0;
@@ -115,6 +135,12 @@ const SellerCustomizations = () => {
                                         <p className="text-[10px] font-bold text-purple-700">#{r.requestId}</p>
                                         <p className="text-base font-black text-slate-900 truncate">{r.customer?.name || 'Customer'}</p>
                                         <p className="text-xs text-slate-500">{r.customer?.phone || ''} · {new Date(r.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
+                                        {r.eventDate && (
+                                            <p className="text-xs text-slate-600 mt-1">
+                                                <span className="font-bold text-slate-500">Booking Date:</span> {new Date(r.eventDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                {r.eventTime ? <><br /><span className="font-bold text-slate-500">Booking Time Slot:</span> {r.eventTime}</> : null}
+                                            </p>
+                                        )}
                                     </div>
                                     <span className={`text-[10px] font-bold px-2 py-1 rounded-md border uppercase shrink-0 ${color}`}>{label}</span>
                                 </div>
@@ -181,7 +207,7 @@ const SellerCustomizations = () => {
                                     <p className="text-xs font-semibold text-purple-700">{r.seller?.quoteCustomerApproval ? 'Customer approved your quotation. ' : 'Quotation sent. '}Waiting for the customer to pay (online or COD).</p>
                                 )}
 
-                                {r.status === 'CONFIRMED' && (
+                                {['CONFIRMED', 'COMPLETED'].includes(r.status) && (
                                     <div className="space-y-2">
                                         <p className="text-[11px] font-bold text-slate-500">Payment: {isCod ? 'Cash on Delivery' : 'Online'}{isCod && paid <= 0 && pct > 0 && advance < total ? ` · Advance to collect in cash: ${rs(advance)}` : ''}</p>
                                         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1 text-xs">
@@ -197,11 +223,25 @@ const SellerCustomizations = () => {
                                                 {paid <= 0 && pct > 0 && advance < total && (
                                                     <button disabled={busy} onClick={() => saveCash(r, 'advance')} className="px-3 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold disabled:opacity-50">Save Advance Paid ({rs(advance)} Cash)</button>
                                                 )}
-                                                <button disabled={busy} onClick={() => saveCash(r)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50">Save COD Paid ({rs(balance)})</button>
+                                                {/* Same as bookings: with an advance, "Save COD Paid" (balance) comes after "Mark as Completed" */}
+                                                {(r.status === 'COMPLETED' || !(pct > 0 && advance < total)) && (
+                                                    <button disabled={busy} onClick={() => saveCash(r)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50">Save COD Paid ({rs(balance)})</button>
+                                                )}
                                             </div>
                                         )}
                                     </div>
                                 )}
+                                {/* Mark as Completed: after payment received and the booked time has started (same as bookings) */}
+                                {r.status === 'CONFIRMED' && paid > 0 && (() => {
+                                    const start = slotStartOf(r);
+                                    const early = start && Date.now() < start.getTime();
+                                    return (
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <button disabled={busy || early} onClick={() => markCompleted(r)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold disabled:opacity-50">Mark as Completed</button>
+                                            {early && <span className="text-[11px] text-slate-500">Available after {start.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+                                        </div>
+                                    );
+                                })()}
                                 {r.status === 'REJECTED' && r.sellerNote && <p className="text-xs text-rose-700">Reason: {r.sellerNote}</p>}
                             </div>
                         );

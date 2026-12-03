@@ -185,6 +185,9 @@ const Topbar = ({ onMenuClick }) => {
         // Event booking notifications (also old ones saved with a customer link):
         // seller -> that booking in Reservations.
         const kind = String(notif?.type || data.eventType || '').toUpperCase();
+        // Ticket QR payment to verify -> Event Dashboard opens that ticket booking (checked first:
+        // it is sent with an event-booking type but is a ticket, not a reservation).
+        if (isSeller && data.kind === 'TICKET_QR_VERIFY' && data.ticketBookingId) return `/seller/event-dashboard?ticket=${encodeURIComponent(data.ticketBookingId)}`;
         if (isSeller && (kind.includes('EVENT_BOOKING') || kind === 'EVENT_REVIEW_REMINDER')) {
             let bookingId = data.bookingId || data.orderId || '';
             if (!bookingId && data.link) {
@@ -200,7 +203,7 @@ const Topbar = ({ onMenuClick }) => {
             } catch (e) { /* bad link -> fallbacks below */ }
         }
         // Ticket QR payment to verify -> Event Dashboard opens that ticket booking.
-        if (isSeller && data.kind === 'TICKET_QR_VERIFY' && data.ticketBookingId) return `/seller?ticket=${encodeURIComponent(data.ticketBookingId)}`;
+        if (isSeller && data.kind === 'TICKET_QR_VERIFY' && data.ticketBookingId) return `/seller/event-dashboard?ticket=${encodeURIComponent(data.ticketBookingId)}`;
         // Physical visit request notification -> seller's Visit Requests page.
         if (isSeller && data.visitRequestId) return '/seller/visit-requests';
         if (data.orderId) return isSeller ? `/seller/orders?orderId=${encodeURIComponent(data.orderId)}` : `/admin/orders/view/${encodeURIComponent(data.orderId)}`;

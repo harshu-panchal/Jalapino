@@ -1043,12 +1043,23 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             toast.error('Please wait, reference image is still uploading.');
             return;
         }
+        // Booking Date & Time Slot chosen at the top (same as a booking) go with the request.
+        const customizationDate = activeDate || activeMultipleDates?.[0]?.date || '';
+        const customizationTime = activeTime || activeMultipleDates?.[0]?.time || '';
+        if (!customizationDate || !customizationTime) {
+            toast.error('Please select the Booking Date and Booking Time Slot at the top first.');
+            const el = document.getElementById('event-filter-section');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
         setIsSendingCustomization(true);
         // Saved as a separate Customization request (not a booking); the server also
         // posts it in the chat with the reference photo.
         try {
             await axiosInstance.post('/customizations', {
                 sellerId: selectedSeller._id,
+                eventDate: customizationDate,
+                eventTime: customizationTime,
                 details: {
                     decorationType: sellerCfg?.quoteThemeSelection ? materialPreference : '',
                     colors: sellerCfg?.quoteColorCombination ? colorPreferences : [],

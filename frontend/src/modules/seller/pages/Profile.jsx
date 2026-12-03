@@ -144,6 +144,8 @@ const SellerProfile = () => {
   const [newAreaInput, setNewAreaInput] = useState("");
   const [editingZoneIndex, setEditingZoneIndex] = useState(null);
   const [uploadedBanners, setUploadedBanners] = useState([]);
+  // Payment QR image picked from the device (uploaded with the profile, like banners).
+  const [paymentQrFile, setPaymentQrFile] = useState(null);
   const [keptBanners, setKeptBanners] = useState([]);
   const [activeDocAction, setActiveDocAction] = useState(null);
   const fileInputRefs = React.useRef({});
@@ -483,11 +485,13 @@ const SellerProfile = () => {
       uploadedBanners.forEach(file => {
         payload.append("banners", file);
       });
+      if (paymentQrFile) payload.append("paymentQrCodeFile", paymentQrFile);
 
       await sellerApi.updateProfile(payload);
       toast.success("Profile updated successfully");
       setIsEditing(false);
       setUploadedBanners([]);
+      setPaymentQrFile(null);
       fetchProfile();
     } catch (error) {
       toast.error(error.response?.data?.message || "Failed to update profile");
@@ -1078,20 +1082,26 @@ const SellerProfile = () => {
 
                   <div className="space-y-3">
                     <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
-                      Payment QR Code / Barcode Link
+                      Payment QR Code Image
                     </label>
+                    {/* Upload the QR image (saved on the server like other images); click "Save" to update. */}
                     <input
-                      type="text"
-                      name="paymentQrCode"
-                      value={formData.paymentQrCode}
-                      onChange={(e) => setFormData({ ...formData, paymentQrCode: e.target.value })}
+                      type="file"
+                      accept="image/*"
                       disabled={!isEditing}
-                      placeholder="Enter QR Code image URL"
-                      className="w-full px-6 py-4 bg-slate-50 border-2 border-transparent rounded-lg text-sm font-bold text-slate-700 outline-none focus:bg-white focus:border-slate-100 transition-all disabled:opacity-70"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (!file.type.startsWith("image/")) { toast.error("Please choose an image file."); return; }
+                        if (file.size > 5 * 1024 * 1024) { toast.error("QR image must be under 5 MB."); return; }
+                        setPaymentQrFile(file);
+                      }}
+                      className="block w-full text-sm text-slate-600 file:mr-4 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-xs file:font-bold file:text-white disabled:opacity-60"
                     />
-                    {formData.paymentQrCode && (
+                    <p className="text-[11px] text-slate-500">{isEditing ? 'Choose your UPI / bank QR image, then click Save.' : 'Click Edit to upload or change the QR image.'}</p>
+                    {(paymentQrFile || formData.paymentQrCode) && (
                       <div className="mt-2 border border-slate-200 rounded-xl p-2 bg-white inline-block">
-                        <img src={formData.paymentQrCode} alt="QR Preview" className="h-24 w-24 object-contain" />
+                        <img src={paymentQrFile ? URL.createObjectURL(paymentQrFile) : formData.paymentQrCode} alt="QR Preview" className="h-24 w-24 object-contain" />
                       </div>
                     )}
                   </div>

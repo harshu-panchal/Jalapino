@@ -209,6 +209,8 @@ const SellerRoutes = () => {
     <DashboardLayout navItems={activeNavItems} title={isEventSeller && !isRetailEnabled ? "Event Management" : isRetailEnabled && !isEventSeller ? "Seller Panel" : "Seller & Event Dashboard"}>
       <Routes>
         <Route path="/" element={isEventSeller && !isRetailEnabled ? <EventDashboard /> : <Dashboard />} />
+        {/* Event Dashboard for every event seller (also retail + event sellers): ticket QR verify opens here */}
+        <Route path="/event-dashboard" element={<EventDashboard />} />
         
         {/* Product & Catalog Routes */}
         {canAccessProducts && (

@@ -3,8 +3,11 @@ import Razorpay from 'razorpay';
 import CustomizationRequest from '../models/event/CustomizationRequest.js';
 import EventChatSession from '../models/event/EventChatSession.js';
 import Seller from '../models/seller.js';
+import EventBooking from '../models/event/EventBooking.js';
+import SellerCalendar from '../models/event/SellerCalendar.js';
 import handleResponse from '../utils/helper.js';
 import { emitSellerNotification, emitCustomerNotification } from '../modules/notifications/notification.service.js';
+import { isBookingWithinAdvanceNotice, isEventBookingCalendarLocked, getEventStartIST, formatIST } from '../utils/advanceBooking.js';
 
 // Customization & Quotation - separate from event bookings. Payment works the same
 // way as bookings: advance (seller's advance %) or full online, or COD with cash
@@ -20,6 +23,72 @@ const advanceOf = (r) => {
     return pct > 0 ? Math.round((total * pct) / 100) : total;
 };
 const balanceOf = (r) => Math.max(0, round2(totalOf(r) - (Number(r?.amountPaid) || 0)));
+
+/* ---- Booking date & time slot (same rules as event bookings) ---- */
+const dateStrOf = (value) => {
+    if (!value) return '';
+    const text = String(value);
+    if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+};
+// Money received (online advance/full, or cash saved by the seller) -> holds the slot.
+export const isCustomizationPaid = (r) => ['CONFIRMED', 'COMPLETED'].includes(r?.status)
+    && ((Number(r?.amountPaid) || 0) > 0 || ['ADVANCE_PAID', 'PAID'].includes(r?.paymentStatus));
+
+// Date / time the customer chose must fit the seller's settings (same as a booking).
+const validateCustomizationSchedule = (seller, dateStr, time) => {
+    if (!dateStr || !String(time || '').trim()) return 'Please select the Booking Date and Booking Time Slot.';
+    const start = getEventStartIST({ eventDate: dateStr, eventTime: time });
+    if (start && start.getTime() < Date.now()) return 'The selected date/time has already passed. Please choose a later date or time.';
+    if ((seller?.shopClosedDates || []).includes(dateStr)) return `The seller's shop is closed on ${dateStr}. Please choose another date.`;
+    if (seller?.advanceBookingBufferEnabled) {
+        if (Number(seller.advanceBookingBuffer) > 0 && !isBookingWithinAdvanceNotice(seller, dateStr, time)) {
+            return "This date/time is too soon for this seller's advance booking time. Please choose a later date or time.";
+        }
+        const maxDays = Number(seller.advanceBookingBufferAfter) || 0;
+        if (maxDays > 0 && start && (start.getTime() - Date.now()) / (24 * 60 * 60 * 1000) > maxDays) {
+            return `This seller takes bookings only up to ${maxDays} days in advance.`;
+        }
+    }
+    return null;
+};
+
+// Is this seller's date + time slot already taken? (paid booking, paid customization,
+// or a date the seller blocked). Old requests without a date are never blocked.
+const findCustomizationSlotConflict = async ({ sellerId, eventDate, eventTime, excludeId = null }) => {
+    const dateStr = dateStrOf(eventDate);
+    const time = String(eventTime || '').trim();
+    if (!dateStr || !time) return null;
+    const calendar = await SellerCalendar.findOne({ seller: sellerId }).select('blockedDates').lean();
+    if ((calendar?.blockedDates || []).some(bd => bd.date === dateStr)) {
+        return 'The seller is not available on this date. Please choose another date.';
+    }
+    const startOfDay = new Date(dateStr);
+    const endOfDay = new Date(startOfDay);
+    endOfDay.setDate(endOfDay.getDate() + 1);
+    const bookings = await EventBooking.find({
+        "services.seller": sellerId,
+        eventDate: { $gte: startOfDay, $lt: endOfDay },
+        overallStatus: { $nin: ['CANCELLED', 'REJECTED'] },
+    }).select('eventTime multipleEvents amountPaid paymentStatus paymentMode overallStatus').lean();
+    const bookingTaken = bookings.some(b => isEventBookingCalendarLocked(b) && (
+        String(b.eventTime || '').trim() === time
+        || (Array.isArray(b.multipleEvents) && b.multipleEvents.some(e => dateStrOf(e?.date) === dateStr && String(e?.time || '').trim() === time))
+    ));
+    const others = await CustomizationRequest.find({
+        seller: sellerId,
+        eventDate: { $gte: startOfDay, $lt: endOfDay },
+        status: { $in: ['CONFIRMED', 'COMPLETED'] },
+        ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    }).select('eventTime status amountPaid paymentStatus').lean();
+    const customizationTaken = others.some(c => isCustomizationPaid(c) && String(c.eventTime || '').trim() === time);
+    if (bookingTaken || customizationTaken) {
+        return 'This date/slot is already booked for this seller. Please choose another date or time.';
+    }
+    return null;
+};
+const slotConflictOf = (r) => findCustomizationSlotConflict({ sellerId: r.seller, eventDate: r.eventDate, eventTime: r.eventTime, excludeId: r._id });
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 // Admin toggles (per seller): Seller Quotation / Quote Revision / Customer Approval.
 const QUOTE_FLAGS = 'quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval';
@@ -68,10 +137,18 @@ export const createCustomizationRequest = async (req, res) => {
         const { sellerId, details = {} } = req.body || {};
         if (!sellerId) return handleResponse(res, 400, 'sellerId is required');
         const seller = await Seller.findById(sellerId)
-            .select('shopName name advancePaymentPercentage customizationEngineEnabled quoteThemeSelection quoteBudgetSelection quoteReferencePhotoUpload quoteColorCombination quoteCustomerNotes')
+            .select('shopName name advancePaymentPercentage customizationEngineEnabled quoteThemeSelection quoteBudgetSelection quoteReferencePhotoUpload quoteColorCombination quoteCustomerNotes shopClosedDates shopTimingsEnabled shopOpeningTime shopClosingTime advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime advanceBookingBufferAfter')
             .lean();
         if (!seller) return handleResponse(res, 404, 'Seller not found');
         if (!seller.customizationEngineEnabled) return handleResponse(res, 400, 'This seller is not taking customization requests');
+
+        // Booking date & time slot (same as a booking): must fit the seller's settings and be free.
+        const eventDateStr = dateStrOf(req.body?.eventDate);
+        const eventTime = String(req.body?.eventTime || '').trim();
+        const scheduleError = validateCustomizationSchedule(seller, eventDateStr, eventTime);
+        if (scheduleError) return handleResponse(res, 400, scheduleError);
+        const slotError = await findCustomizationSlotConflict({ sellerId, eventDate: eventDateStr, eventTime });
+        if (slotError) return handleResponse(res, 409, slotError);
 
         // Keep only the fields the admin enabled for this seller.
         const clean = {
@@ -91,11 +168,14 @@ export const createCustomizationRequest = async (req, res) => {
             customer: customerId,
             seller: sellerId,
             details: clean,
+            eventDate: new Date(eventDateStr),
+            eventTime,
             advancePaymentPercentage: Number(seller.advancePaymentPercentage) || 0,
         });
 
         const lines = [
             `Customization Request (${request.requestId})`,
+            `Booking Date: ${new Date(`${eventDateStr}T00:00:00`).toLocaleDateString('en-IN')} · Time Slot: ${eventTime}`,
             clean.decorationType ? `Decoration Type: ${clean.decorationType}` : '',
             clean.colors.length ? `Colors: ${clean.colors.join(', ')}` : '',
             clean.theme ? `Theme: ${clean.theme}` : '',
@@ -153,6 +233,9 @@ export const respondToCustomizationQuotation = async (req, res) => {
             return handleResponse(res, 400, 'Quote revision is not available for this seller');
         }
         if (action === 'APPROVE') {
+            // Booked date/slot must still be free (another booking / customization may have paid).
+            const slotError = await slotConflictOf(request);
+            if (slotError) return handleResponse(res, 409, slotError);
             request.status = 'APPROVED';
             request.quotation.approvedAt = new Date();
             await request.save();
@@ -180,6 +263,8 @@ export const chooseCustomizationCOD = async (req, res) => {
         if (request.status !== 'APPROVED' || (Number(request.amountPaid) || 0) > 0) {
             return handleResponse(res, 400, 'Approve the quotation first');
         }
+        const slotError = await slotConflictOf(request);
+        if (slotError) return handleResponse(res, 409, slotError);
         request.paymentMode = 'COD';
         request.status = 'CONFIRMED';
         await request.save();
@@ -197,6 +282,11 @@ export const createCustomizationPaymentOrder = async (req, res) => {
         if (!['APPROVED', 'CONFIRMED'].includes(request.status)) return handleResponse(res, 400, 'Approve the quotation first');
         const balance = balanceOf(request);
         if (balance <= 0) return handleResponse(res, 400, 'Already fully paid');
+        // First payment holds the date/slot -> it must still be free.
+        if (!((Number(request.amountPaid) || 0) > 0)) {
+            const slotError = await slotConflictOf(request);
+            if (slotError) return handleResponse(res, 409, slotError);
+        }
         // First payment = advance (seller's advance %); after that = remaining balance.
         const amount = (Number(request.amountPaid) || 0) > 0 ? balance : Math.min(advanceOf(request), balance);
         const keyId = process.env.RAZORPAY_KEY_ID;
@@ -241,14 +331,18 @@ export const verifyCustomizationPayment = async (req, res) => {
         }
 
         const amount = Math.round(Number(rzpPayment.amount || 0)) / 100;
-        // Request no longer payable (rejected / cancelled) or already fully paid -> give the money back.
-        if (!['APPROVED', 'CONFIRMED'].includes(request.status) || balanceOf(request) <= 0) {
+        // First payment but the date/slot was taken meanwhile -> money back (same as bookings).
+        const slotTakenNow = !((Number(request.amountPaid) || 0) > 0) && Boolean(await slotConflictOf(request));
+        // Request no longer payable (rejected / cancelled), slot taken, or already fully paid -> give the money back.
+        if (!['APPROVED', 'CONFIRMED'].includes(request.status) || balanceOf(request) <= 0 || slotTakenNow) {
             try {
                 await razorpay.payments.refund(razorpay_payment_id, { amount: Math.round(Number(rzpPayment.amount || 0)) });
             } catch (refundError) {
                 console.error('Customization refund failed:', refundError?.message || refundError);
             }
-            return handleResponse(res, 409, 'This customization can no longer be paid. Your payment will be refunded.');
+            return handleResponse(res, 409, slotTakenNow
+                ? 'This date/slot was just booked by another customer. Your payment will be refunded.'
+                : 'This customization can no longer be paid. Your payment will be refunded.');
         }
         request.razorpayPayments = [...(request.razorpayPayments || []), { paymentId: razorpay_payment_id, orderId: razorpay_order_id, amount, paidAt: new Date() }];
         request.amountPaid = round2((Number(request.amountPaid) || 0) + amount);
@@ -340,11 +434,17 @@ export const confirmCustomizationCOD = async (req, res) => {
     try {
         const request = await loadForSeller(req, res);
         if (!request) return;
-        if (request.status !== 'CONFIRMED' || request.paymentMode !== 'COD') {
+        // Balance cash can also be saved after "Mark as Completed" (same as bookings).
+        if (!['CONFIRMED', 'COMPLETED'].includes(request.status) || request.paymentMode !== 'COD') {
             return handleResponse(res, 400, 'Customer has not confirmed this request with COD yet');
         }
         const total = totalOf(request);
         const alreadyPaid = Number(request.amountPaid) || 0;
+        // First cash holds the date/slot -> it must still be free.
+        if (alreadyPaid <= 0) {
+            const slotError = await slotConflictOf(request);
+            if (slotError) return handleResponse(res, 409, slotError);
+        }
         const advance = advanceOf(request);
         const isAdvance = String(req.body?.part || '').toLowerCase() === 'advance' && alreadyPaid <= 0 && advance > 0 && advance < total;
         const cash = isAdvance ? round2(advance) : round2(Math.max(0, total - alreadyPaid));
@@ -359,5 +459,31 @@ export const confirmCustomizationCOD = async (req, res) => {
         return handleResponse(res, 200, 'Cash payment saved', request);
     } catch (error) {
         return handleResponse(res, 500, 'Failed to save cash payment');
+    }
+};
+
+// Seller: "Mark as Completed" - only after payment is received and the booked slot has started
+// (same rule as event bookings).
+export const completeCustomizationRequest = async (req, res) => {
+    try {
+        const request = await loadForSeller(req, res);
+        if (!request) return;
+        if (request.status !== 'CONFIRMED' || !isCustomizationPaid(request)) {
+            return handleResponse(res, 400, 'This customization can be marked as completed only after the customer has made the payment.');
+        }
+        if (request.eventDate) {
+            const start = getEventStartIST(request);
+            if (start && Date.now() < start.getTime()) {
+                return handleResponse(res, 400, `You can mark this as completed only after the booked time starts (${formatIST(start)}).`);
+            }
+        }
+        request.status = 'COMPLETED';
+        request.completedAt = new Date();
+        await request.save();
+        notifyCustomer(request, `Your customization ${request.requestId} has been marked as completed by the seller.`);
+        return handleResponse(res, 200, 'Marked as completed', request);
+    } catch (error) {
+        console.error('completeCustomizationRequest error:', error);
+        return handleResponse(res, 500, 'Failed to mark as completed');
     }
 };

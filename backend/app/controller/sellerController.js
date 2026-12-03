@@ -278,13 +278,26 @@ export const updateSellerProfile = async (req, res) => {
 
     const documentFiles = req.files || [];
     const uploadedBanners = [];
+    // Payment QR image uploaded from the profile (Physical / QR payment), same upload as other images.
+    let uploadedPaymentQr = '';
 
     if (Array.isArray(documentFiles) && documentFiles.length > 0) {
         for (const file of documentFiles) {
             try {
                 const fieldName = file.fieldname;
                 const isBanner = fieldName === 'banners' || fieldName.startsWith('banner');
-                if (isBanner) {
+                if (fieldName === 'paymentQrCodeFile') {
+                    let url = await saveRawFile(file.buffer, "docs", file.originalname);
+                    const reqDomain = `${req.protocol}://${req.get("host")}`;
+                    const envDomain = process.env.API_DOMAIN || "http://localhost:7000";
+                    if (url.startsWith("/")) url = `${reqDomain}${url}`;
+                    if (url.includes("localhost") || url.includes("host:7000") || url.startsWith("http://10.0.2.2")) {
+                        if (url.startsWith(envDomain)) url = url.replace(envDomain, reqDomain);
+                        else if (url.startsWith("host:7000")) url = url.replace("host:7000", reqDomain);
+                        else if (url.startsWith("http://host:7000")) url = url.replace("http://host:7000", reqDomain);
+                    }
+                    uploadedPaymentQr = url;
+                } else if (isBanner) {
                     let url = await saveRawFile(file.buffer, "banners", file.originalname);
                     const reqDomain = `${req.protocol}://${req.get("host")}`;
                     const envDomain = process.env.API_DOMAIN || "http://localhost:7000";
@@ -403,7 +416,10 @@ export const updateSellerProfile = async (req, res) => {
 
     // physicalPaymentEnabled and Add-ons are strictly managed by Admin. 
     // Seller can only update paymentQrCode if physicalPaymentEnabled is true.
-    if (req.body.paymentQrCode !== undefined && seller.physicalPaymentEnabled) {
+    if (uploadedPaymentQr && seller.physicalPaymentEnabled) {
+      // New QR image uploaded -> its saved link (from DB) is shown to customers.
+      seller.paymentQrCode = uploadedPaymentQr;
+    } else if (req.body.paymentQrCode !== undefined && seller.physicalPaymentEnabled) {
       seller.paymentQrCode = req.body.paymentQrCode;
     }
 
