@@ -206,7 +206,9 @@ const MainLocationHeader = ({
   };
 
   // Search placeholder animation
-  const [searchPlaceholder, setSearchPlaceholder] = useState(isPlanMyEventActive ? "Search by seller or product" : "Search ");
+  // Retail search box: fixed hint text (Plan My Event keeps its own text). Searching is unchanged.
+  const RETAIL_SEARCH_PLACEHOLDER = "Search Ghar Ka Mithai, Ghar Ka Namkeen, Deshi Saman, Sattu, Besan, Masala....";
+  const [searchPlaceholder, setSearchPlaceholder] = useState(isPlanMyEventActive ? "Search by seller or product" : RETAIL_SEARCH_PLACEHOLDER);
   const [typingState, setTypingState] = useState({
     textIndex: 0,
     charIndex: 0,
@@ -224,7 +226,8 @@ const MainLocationHeader = ({
   ];
 
   useEffect(() => {
-    if (isPlanMyEventActive) return;
+    // Retail now shows the fixed hint above (no typing animation).
+    if (isPlanMyEventActive || RETAIL_SEARCH_PLACEHOLDER) return;
     
     const { textIndex, charIndex, isDeleting, isPaused } = typingState;
     const currentPhrase = typingPhrases[textIndex];

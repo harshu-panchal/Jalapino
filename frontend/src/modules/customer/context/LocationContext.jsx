@@ -58,11 +58,14 @@ export const LocationProvider = ({ children }) => {
   const [locationError, setLocationError] = useState(null);
 
   const [citiesConfig, setCitiesConfig] = useState([]);
+  // true once the city settings came from the server (so pages don't act on the empty default).
+  const [citiesConfigLoaded, setCitiesConfigLoaded] = useState(false);
 
   const fetchCitiesConfig = async () => {
     try {
       const res = await axiosInstance.get('/event-config/cities');
       setCitiesConfig(res.data?.result || res.data?.results || res.data?.data || []);
+      setCitiesConfigLoaded(true);
     } catch (error) {
       console.error('Failed to fetch cities config', error);
     }
@@ -110,9 +113,10 @@ export const LocationProvider = ({ children }) => {
     return {
       retailEnabled: cityConfig ? (cityConfig.retailEnabled ?? true) : true,
       planMyEventEnabled: cityConfig ? (cityConfig.planMyEventEnabled ?? false) : false,
-      wholesaleEnabled: cityConfig ? (cityConfig.wholesaleEnabled ?? false) : false
+      wholesaleEnabled: cityConfig ? (cityConfig.wholesaleEnabled ?? false) : false,
+      loaded: citiesConfigLoaded
     };
-  }, [currentLocation?.city, currentLocation?.state, currentLocation?.name, citiesConfig]);
+  }, [currentLocation?.city, currentLocation?.state, currentLocation?.name, citiesConfig, citiesConfigLoaded]);
 
   // Update the current location.
   // By default this does NOT change saved addresses; only explicit

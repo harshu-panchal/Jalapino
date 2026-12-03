@@ -114,6 +114,15 @@ const ReelItem = ({ product, isActive, activeIndex, index, isMuted, setIsMuted }
         e.stopPropagation();
         const productUrl = `${window.location.origin}/product/${product.id || product._id}`;
         try {
+            // Mobile app (Flutter WebView): ask the app to open the phone's share sheet.
+            // Message format for the app: "share|<text>|<url>". The link is also copied, so it
+            // still works on an app version that does not handle "share" yet.
+            if (window.Flutter && typeof window.Flutter.postMessage === 'function') {
+                try { window.Flutter.postMessage(`share|Check out ${product.name} on Jalapino!|${productUrl}`); } catch (bridgeErr) { /* app without share */ }
+                try { await navigator.clipboard.writeText(productUrl); } catch (copyErr) { /* clipboard blocked */ }
+                showToast("Product link copied to clipboard!", "success");
+                return;
+            }
             if (navigator.share) {
                 await navigator.share({
                     title: product.name,

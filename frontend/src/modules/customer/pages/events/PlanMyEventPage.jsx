@@ -392,7 +392,15 @@ const readSavedPlanMyEventView = () => {
 const PlanMyEventPage = () => {
     const navigate = useNavigate();
     const { user: authUser, isAuthenticated } = useAuth();
-    const { currentLocation } = useAppLocation();
+    const { currentLocation, availableModules } = useAppLocation();
+
+    // Location changed to a city where Plan My Event is OFF (admin City Management) ->
+    // open the Retail home (retail design), same as the header that then shows only Retail.
+    useEffect(() => {
+        if (!availableModules?.loaded || availableModules.planMyEventEnabled) return;
+        toast.info(`Plan My Event is not available in ${currentLocation?.city || currentLocation?.name || 'this city'}.`, { id: 'pme-not-in-city' });
+        navigate('/', { replace: true });
+    }, [availableModules?.loaded, availableModules?.planMyEventEnabled, currentLocation?.city, currentLocation?.name, navigate]);
     const [savedView] = useState(readSavedPlanMyEventView);
 
     useEffect(() => () => {
@@ -757,7 +765,9 @@ const PlanMyEventPage = () => {
        category's seller list (so it need not be typed again). Saved in this
        browser per customer. */
     const detailsStoreKey = `jalapino_pme_details_${authUser?._id || authUser?.id || 'guest'}`;
-    const detailsKey = `${activeCategory?._id || 'none'}::${selectedSellerDetail?._id || 'list'}`;
+    // Same details for the category's seller list AND its seller pages: what is filled / removed
+    // on the list shows the same on the seller page (and back). Other categories stay separate.
+    const detailsKey = `${activeCategory?._id || 'none'}::list`;
     const loadedDetailsRef = useRef(null);
     // Values just loaded for a new key; the save below waits until they are on screen.
     const pendingDetailsRef = useRef(null);

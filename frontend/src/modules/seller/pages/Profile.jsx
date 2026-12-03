@@ -1056,54 +1056,7 @@ const SellerProfile = () => {
                       </div>
                     </div>
                   </div>
-                ) : (
-                <div className="space-y-3">
-                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
-                    Number of Shops (At Same Location)
-                  </label>
-                  <div className="relative group">
-                    <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300">
-                      🏪
-                    </div>
-                    <input
-                      type="number"
-                      name="numberOfShops"
-                      min="1"
-                      value={formData.numberOfShops}
-                      onChange={handleChange}
-                      disabled={!isEditing}
-                      placeholder="e.g. 1"
-                      className="w-full pl-14 pr-6 py-4 bg-slate-50 border-2 border-transparent rounded-lg text-sm font-bold text-slate-700 outline-none focus:bg-white focus:border-slate-100 transition-all disabled:opacity-70"
-                    />
-                  </div>
-                </div>
-                )}
-
-                <div className="space-y-3">
-                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
-                    Booking Type
-                  </label>
-                  <div className="relative min-w-0 w-full">
-                    <select
-                      name="bookingType"
-                      value={formData.bookingType}
-                      onChange={handleChange}
-                      disabled={!isEditing}
-                      className="block w-full min-w-0 max-w-full appearance-none truncate rounded-lg border-2 border-transparent bg-slate-50 py-3 pl-3 pr-10 text-xs font-bold text-slate-700 outline-none transition-all focus:border-slate-100 focus:bg-white disabled:opacity-70 sm:py-4 sm:pl-6 sm:pr-12 sm:text-sm"
-                    >
-                      <option value="one_time">One Time</option>
-                      <option value="multiple_time">Multiple Time</option>
-                    </select>
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none sm:right-5">
-                      ▼
-                    </div>
-                  </div>
-                  <p className="mt-2 px-1 text-[11px] leading-relaxed text-slate-500 sm:text-xs">
-                    {formData.bookingType === "one_time"
-                      ? "Locks the full capacity after a single booking."
-                      : "Reduces available capacity with each booking."}
-                  </p>
-                </div>
+                ) : null /* "Number of Shops" and "Booking Type" removed from the profile (values in DB unchanged) */}
               </div>
 
               {/* Physical Payment Settings: Only shown in profile IF Admin has enabled it for this seller */}

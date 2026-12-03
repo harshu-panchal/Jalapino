@@ -76,7 +76,7 @@ const CustomerVisitRequests = () => {
                         <AssignmentIcon className="text-slate-300 mb-4" sx={{ fontSize: 60 }} />
                         <h3 className="text-base font-black text-slate-800">No Visit Requests Found</h3>
                         <p className="text-xs text-slate-500 font-medium mt-1">Discover venues and request physical visits to get started.</p>
-                        <button 
+                        <button
                             onClick={() => navigate('/plan-my-event/venues')}
                             className="mt-6 px-6 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl hover:bg-black shadow-lg"
                         >
@@ -90,9 +90,9 @@ const CustomerVisitRequests = () => {
                                 {/* Header Info */}
                                 <div className="flex items-start justify-between">
                                     <div className="flex gap-3">
-                                        <img 
-                                            src={req.venueId?.mainImage || 'https://images.unsplash.com/photo-1519167758481-83f550bb49b3?auto=format&fit=crop&w=150&q=80'} 
-                                            alt={req.venueId?.name} 
+                                        <img
+                                            src={req.venueId?.mainImage || 'https://images.unsplash.com/photo-1519167758481-83f550bb49b3?auto=format&fit=crop&w=150&q=80'}
+                                            alt={req.venueId?.name}
                                             className="h-12 w-12 rounded-xl object-cover"
                                         />
                                         <div>
@@ -136,13 +136,13 @@ const CustomerVisitRequests = () => {
                                             <p>New Slot: {req.rescheduledDetails.timeSlot}</p>
                                         </div>
                                         <div className="flex gap-2 pl-7 pt-1">
-                                            <button 
+                                            <button
                                                 onClick={() => handleAction(req._id, 'Confirmed')}
                                                 className="px-4 py-2 bg-purple-700 text-white text-[10px] font-black rounded-lg"
                                             >
                                                 Accept Proposal
                                             </button>
-                                            <button 
+                                            <button
                                                 onClick={() => handleAction(req._id, 'Cancelled')}
                                                 className="px-4 py-2 bg-white border border-purple-200 text-purple-700 text-[10px] font-black rounded-lg"
                                             >
@@ -162,7 +162,7 @@ const CustomerVisitRequests = () => {
                                 {/* Action Buttons */}
                                 {['Requested', 'Accepted', 'Rescheduled'].includes(req.status) && (
                                     <div className="flex items-center justify-end gap-2 border-t border-slate-50 pt-3">
-                                        <button 
+                                        <button
                                             onClick={() => handleAction(req._id, 'Cancelled')}
                                             className="px-4 py-2 text-slate-500 hover:text-rose-600 text-xs font-black rounded-xl transition-all"
                                         >

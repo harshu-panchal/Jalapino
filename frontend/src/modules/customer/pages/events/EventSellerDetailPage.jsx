@@ -2947,7 +2947,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     )}
 
                     {/* --- Plan Summary Below Chat --- */}
-                    <div id="plan-summary-section" className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 mt-6">
+                    {/* Ticket-only seller (all products are tickets, booked via "Book Tickets") -> no Plan Summary.
+                        Product booking sellers keep it as before. */}
+                    <div id="plan-summary-section" className={`bg-white rounded-3xl border border-slate-200 shadow-sm p-6 mt-6 ${products.length > 0 && products.every(p => p.tickets?.length > 0) ? 'hidden' : ''}`}>
                         <div className="rounded-2xl border border-purple-100 bg-purple-50/50 p-5">
                             <h3 className="text-xl font-bold text-slate-800">Plan Summary</h3>
                             <div className="mt-3 space-y-2 text-sm">
