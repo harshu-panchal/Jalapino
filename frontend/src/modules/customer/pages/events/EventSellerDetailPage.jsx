@@ -3111,7 +3111,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     );
                                 })}
                                 <div className="flex justify-between border-t border-purple-100 pt-3 font-bold text-slate-800">
-                                    <span>Selected Products</span><span>{selectedProducts.filter(p => !p.tickets || p.tickets.length === 0).reduce((total, product) => total + (Number(product.quantity) || 0), 0)} items · Total Amount = ₹{selectedProductsSubtotal.toLocaleString('en-IN')}</span>
+                                    <span>Selected Products</span>
+                                    {/* Items on top, Total Amount below it */}
+                                    <span className="flex flex-col items-end text-right">
+                                        <span>{selectedProducts.filter(p => !p.tickets || p.tickets.length === 0).reduce((total, product) => total + (Number(product.quantity) || 0), 0)} items</span>
+                                        <span>Total Amount = ₹{selectedProductsSubtotal.toLocaleString('en-IN')}</span>
+                                    </span>
                                 </div>
                                 <p className="text-right text-[10px] font-medium text-slate-400 -mt-1">Inclusive of all taxes</p>
                                 {selectedSeller?.advanceBookingEnabled && Number(selectedSeller?.advancePaymentPercentage) > 0 && selectedProductsSubtotal > 0 && (
