@@ -20,14 +20,13 @@ export const parseTimeToMinutes = (value) => {
     return hours * 60 + minutes;
 };
 
-// A booking holds (locks) its date/slot in the calendar only after payment:
-// online advance/full payment received, or COD booking confirmed / cash collected.
-// Unpaid requests never lock the calendar. Same rule as the date/time lock.
+// A booking holds (locks) its date/slot in the calendar only after payment is received:
+// online advance/full payment, or COD / QR money saved by the seller (Save Advance Paid /
+// Save COD Paid / QR Payment Received). Choosing COD alone does not lock the calendar.
 export const isEventBookingCalendarLocked = (booking) => {
     if (!booking || ['CANCELLED', 'REJECTED'].includes(booking.overallStatus)) return false;
     return (Number(booking.amountPaid) || 0) > 0
-        || ['ADVANCE_PAID', 'PAID'].includes(booking.paymentStatus)
-        || (['COD', 'PHYSICAL'].includes(booking.paymentMode) && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(booking.overallStatus));
+        || ['ADVANCE_PAID', 'PAID'].includes(booking.paymentStatus);
 };
 
 export const getAdvanceBookingHours = (seller) => {

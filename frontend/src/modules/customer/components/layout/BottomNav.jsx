@@ -36,9 +36,20 @@ const BottomNav = () => {
     const isEventOrders = (cleanPath === '/orders' && ordersTab === 'events')
         || (cleanPath === '/profile' && searchParams.get('mode') === 'event');
 
+    // Plan My Event reels (/reels?module=plan_my_event): Home -> Plan My Event home, no Category button.
+    const isEventReels = isReelsPage && searchParams.get('module') === 'plan_my_event';
+
     const filteredNavItems = isEventOrders ? eventNavItems : navItems.filter(item => {
         if (isPlanMyEventActive && item.label === 'Reels') return false;
+        if (isEventReels && item.label === 'Category') return false;
         return true;
+    }).map(item => {
+        if (!isEventReels) return item;
+        // Plan My Event reels: Home / Orders / Profile open the Plan My Event pages (not retail).
+        if (item.label === 'Home') return { ...item, path: '/plan-my-event' };
+        if (item.label === 'Orders') return { ...item, path: '/orders?tab=events' };
+        if (item.label === 'Profile') return { ...item, path: '/profile?mode=event' };
+        return item;
     });
 
     return (
@@ -54,7 +65,7 @@ const BottomNav = () => {
                     (itemPath !== '/' && location.pathname.startsWith(itemPath));
 
                 // Notifications sit between Orders and Profile (Plan My Event bar -> event notifications).
-                const bellCategory = isEventOrders ? 'event' : 'retail';
+                const bellCategory = (isEventOrders || isEventReels) ? 'event' : 'retail';
                 const bellBeforeProfile = isCustomerLoggedIn && !isPlanMyEventActive && item.label === 'Profile' ? (
                     <div key={`${bellCategory}-notifications`} className="flex-1 h-full">
                         <CustomerNotificationBell

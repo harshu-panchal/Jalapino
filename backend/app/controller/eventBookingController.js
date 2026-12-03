@@ -756,7 +756,8 @@ export const updateEventBooking = async (req, res) => {
             }
             const unavailable = await checkEventBookingStillAvailable(booking);
             if (unavailable) return handleResponse(res, 409, unavailable);
-            req.closeConflictsAfterSave = true;
+            // Other unpaid bookings of this slot are closed only when the seller saves the
+            // COD / QR money (confirmCODPayment), not when the customer just chooses COD.
         }
         if (paymentMode && !['COD', 'ONLINE', 'PHYSICAL'].includes(paymentMode)) {
             return handleResponse(res, 400, 'Invalid payment mode');

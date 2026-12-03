@@ -118,10 +118,9 @@ const EventCalendar = () => {
                 <div 
                     key={`day-${d}`} 
                     onClick={() => {
-                        // Only paid bookings (advance/full, or COD confirmed) lock the date.
+                        // Only paid bookings lock the date: online advance/full, or COD cash saved by the seller.
                         const hasPaidBooking = dayReservations.some(r => (Number(r.amountPaid) || 0) > 0
-                            || ['ADVANCE_PAID', 'PAID'].includes(r.paymentStatus)
-                            || (r.paymentMode === 'COD' && ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'].includes(r.overallStatus)));
+                            || ['ADVANCE_PAID', 'PAID'].includes(r.paymentStatus));
                         toggleDate(dayDate, hasPaidBooking);
                         if (dayReservations.length > 0) {
                             setSelectedDayBookings(isSelected ? null : { date: dateStr, bookings: dayReservations });
