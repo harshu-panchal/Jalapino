@@ -2455,6 +2455,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         </span>
                                                                     )}
                                                                     <span>₹{totalPrice.toLocaleString('en-IN')}</span>
+                                                                    {/* Offer % (from the seller's price & sale price in DB) */}
+                                                                    {hasAnySalePrice && totalOriginalPrice > totalPrice && (
+                                                                        <span className="rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-black text-emerald-700">
+                                                                            {Math.round(((totalOriginalPrice - totalPrice) / totalOriginalPrice) * 100)}% OFF
+                                                                        </span>
+                                                                    )}
                                                                     {totalQuantity > 1 && (
                                                                         <span className="text-[10px] font-semibold text-slate-400">({totalQuantity} items)</span>
                                                                     )}
@@ -2467,6 +2473,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         </span>
                                                                     )}
                                                                     <span>₹{defaultPricing.baseUnitPrice.toLocaleString('en-IN')}</span>
+                                                                    {/* Offer % (from the seller's price & sale price in DB) */}
+                                                                    {defaultPricing.hasSalePrice && Number(defaultPricing.originalPrice) > Number(defaultPricing.baseUnitPrice) && (
+                                                                        <span className="rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-black text-emerald-700">
+                                                                            {Math.round(((Number(defaultPricing.originalPrice) - Number(defaultPricing.baseUnitPrice)) / Number(defaultPricing.originalPrice)) * 100)}% OFF
+                                                                        </span>
+                                                                    )}
                                                                 </>
                                                             )}
                                                         </span>
