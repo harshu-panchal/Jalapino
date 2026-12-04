@@ -201,26 +201,10 @@ const GeneralBookingForm = () => {
         const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         if (bookingDate && bookingDate !== todayStr) return '';
         const nowMin = now.getHours() * 60 + now.getMinutes();
-        if (nowMin >= openMin && nowMin < closeMin) return '';
-        // Shop not open yet today + seller buffer: say the exact booking window in one line
-        // (opening time till closing time minus buffer), so only one message is shown.
-        if (nowMin < openMin && seller.advanceBookingBufferEnabled && Number(seller.advanceBookingBuffer) > 0) {
-            const hrs = seller.advanceBookingBufferUnit === 'hours'
-                ? Number(seller.advanceBookingBuffer)
-                : Number(seller.advanceBookingBuffer) * 24 + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
-            const lastMin = Math.round(closeMin - hrs * 60);
-            if (lastMin > openMin) {
-                // Same buffer text as the other dates: "(11:59 PM – 1 hour buffer)"
-                const bufDays = Math.floor(hrs / 24);
-                const bufHrs = Math.round((hrs - bufDays * 24) * 100) / 100;
-                const bufferText = [
-                    bufDays > 0 ? `${bufDays} ${bufDays === 1 ? 'day' : 'days'}` : '',
-                    bufHrs > 0 ? `${bufHrs} ${bufHrs === 1 ? 'hour' : 'hours'}` : '',
-                ].filter(Boolean).join(' ') || `${hrs} hours`;
-                return `Shop is closed right now. Today's tickets can be booked from ${formatTime12h(openMin)} till ${formatTime12h(lastMin)} (${formatTime12h(closeMin)} – ${bufferText} buffer).`;
-            }
-        }
-        return `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`;
+        // Today's tickets can be booked any time BEFORE closing (also before the shop opens);
+        // the seller's buffer then closes the counter "buffer" before closing time.
+        if (nowMin < closeMin) return '';
+        return `Shop is closed for today. Bookings for today were accepted only till ${seller.shopClosingTime}. Please choose another date.`;
     };
 
     // Seller profile advance-booking buffer (same as Plan My Event / backend):
