@@ -210,7 +210,14 @@ const GeneralBookingForm = () => {
                 : Number(seller.advanceBookingBuffer) * 24 + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
             const lastMin = Math.round(closeMin - hrs * 60);
             if (lastMin > openMin) {
-                return `Shop is closed right now. Today's tickets can be booked from ${formatTime12h(openMin)} till ${formatTime12h(lastMin)}.`;
+                // Same buffer text as the other dates: "(11:59 PM – 1 hour buffer)"
+                const bufDays = Math.floor(hrs / 24);
+                const bufHrs = Math.round((hrs - bufDays * 24) * 100) / 100;
+                const bufferText = [
+                    bufDays > 0 ? `${bufDays} ${bufDays === 1 ? 'day' : 'days'}` : '',
+                    bufHrs > 0 ? `${bufHrs} ${bufHrs === 1 ? 'hour' : 'hours'}` : '',
+                ].filter(Boolean).join(' ') || `${hrs} hours`;
+                return `Shop is closed right now. Today's tickets can be booked from ${formatTime12h(openMin)} till ${formatTime12h(lastMin)} (${formatTime12h(closeMin)} – ${bufferText} buffer).`;
             }
         }
         return `Shop is closed right now. Bookings are accepted only between ${seller.shopOpeningTime} and ${seller.shopClosingTime}.`;
