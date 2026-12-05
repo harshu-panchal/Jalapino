@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { sellerApi } from "../services/sellerApi";
 import { useAuth } from "@core/context/AuthContext";
 import { eventConfigApi } from "../../customer/services/eventConfigApi";
+import CustomizationProductToggle from "../components/CustomizationProductToggle";
 
 const ToggleSwitch = ({ checked, onChange, label }) => (
   <button
@@ -313,6 +314,8 @@ const EditProduct = () => {
   const navigate = useNavigate();
   const { id } = useParams();
   const { user, refreshUser } = useAuth();
+  // Customization product link (customer's approved quotation), loaded from the product.
+  const [customizationRequestId, setCustomizationRequestId] = useState("");
   const [sellerBookingProfile, setSellerBookingProfile] = useState(null);
   const profileAdvanceOrderSetting = getProfileAdvanceOrderSetting(sellerBookingProfile);
   console.log("Seller Profile in AddProduct:", user);
@@ -504,6 +507,7 @@ const EditProduct = () => {
           const prodRes = await sellerApi.getSellerProductById(id);
           if (prodRes.data?.success) {
             const product = prodRes.data.result || prodRes.data.results;
+            setCustomizationRequestId(product.customizationRequest ? String(product.customizationRequest?._id || product.customizationRequest) : "");
             setFormData(prev => ({
               ...prev,
               name: product.name || "",
@@ -734,6 +738,8 @@ const EditProduct = () => {
       data.append("venueState", formData.venueState || "");
       data.append("venueCity", formData.venueCity || "");
       data.append("facilities", JSON.stringify(formData.facilities || []));
+      // Customization toggle (empty = normal product).
+      if (user?.customizationEngineEnabled) data.append("customizationRequestId", customizationRequestId || "");
 
       const response = await sellerApi.updateProduct(id, data);
       const approvalStatus = response?.data?.result?.approvalStatus;
@@ -984,6 +990,11 @@ const EditProduct = () => {
 
           {/* Content Area */}
           <div className="flex-1 p-8 overflow-y-auto">
+            {modalTab === "general" && user?.customizationEngineEnabled && (
+              <div className="mb-6">
+                <CustomizationProductToggle value={customizationRequestId} onChange={setCustomizationRequestId} />
+              </div>
+            )}
             {modalTab === "general" && (
               <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-300">
                 <div className="space-y-1.5 flex flex-col relative">

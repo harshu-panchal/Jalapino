@@ -520,6 +520,13 @@ const sellerSchema = new mongoose.Schema(
       type: String,
       default: ""
     },
+    // Seller's UPI ID (e.g. shop@okaxis) for Physical / QR payment: on mobile the customer gets
+    // a "Pay with UPI App" button that opens PhonePe / GPay / Paytm with the amount filled.
+    paymentUpiId: {
+      type: String,
+      trim: true,
+      default: ""
+    },
     customerImageReviewEnabled: {
       type: Boolean,
       default: false

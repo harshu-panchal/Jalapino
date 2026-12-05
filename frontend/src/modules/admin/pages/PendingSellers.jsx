@@ -757,6 +757,12 @@ const PendingSellers = () => {
                                     </td>
                                     <td className="px-6 py-5 text-right align-middle">
                                         <div className="flex items-center justify-end gap-3 h-full">
+                                            {/* Seller uploaded documents again from their side -> admin must review them */}
+                                            {(s.documentFiles || []).some(doc => doc?.status === 'reuploaded') && (
+                                                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-amber-800 text-left">
+                                                    ⚠️ Seller has re-uploaded documents. Please review.
+                                                </span>
+                                            )}
                                             <button
                                                 onClick={() => {
                                                     setViewingSeller(s);

@@ -4,6 +4,7 @@ import axiosInstance from '@core/api/axios';
 import { resolveImageUrl } from '@/core/utils/imageUtils';
 import { getStoredAuthToken } from '@core/utils/authStorage';
 import { onNotificationNew } from '@core/services/orderSocket';
+import { useNavigate } from 'react-router-dom';
 
 // Seller: Customization & Quotation requests (separate from event bookings).
 // Send the final quotation -> customer approves -> customer pays like a booking
@@ -12,7 +13,7 @@ const STATUS = {
     REQUESTED: ['New Request', 'bg-amber-100 text-amber-800 border-amber-200'],
     QUOTED: ['Quotation Sent', 'bg-indigo-100 text-indigo-800 border-indigo-200'],
     REVISION_REQUESTED: ['Revision Requested', 'bg-amber-100 text-amber-800 border-amber-200'],
-    APPROVED: ['Approved · Awaiting Payment', 'bg-purple-100 text-purple-800 border-purple-200'],
+    APPROVED: ['Approved', 'bg-purple-100 text-purple-800 border-purple-200'],
     CONFIRMED: ['Confirmed', 'bg-emerald-100 text-emerald-800 border-emerald-200'],
     COMPLETED: ['Completed', 'bg-blue-100 text-blue-800 border-blue-200'],
     REJECTED: ['Rejected', 'bg-rose-100 text-rose-800 border-rose-200'],
@@ -37,6 +38,7 @@ const slotStartOf = (r) => {
 };
 
 const SellerCustomizations = () => {
+    const navigate = useNavigate();
     const focusId = new URLSearchParams(window.location.search).get('id');
     const [items, setItems] = React.useState([]);
     const [loading, setLoading] = React.useState(true);
@@ -168,7 +170,7 @@ const SellerCustomizations = () => {
 
                                 {total > 0 && (
                                     <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-3">
-                                        <p className="text-xs font-black text-indigo-900">Your Quotation: {rs(total)}{pct > 0 ? ` · Advance ${pct}% = ${rs(advance)}` : ''}</p>
+                                        <p className="text-xs font-black text-indigo-900">Your Quotation: {rs(total)}{pct > 0 && r.paymentMode ? ` · Advance ${pct}% = ${rs(advance)}` : ''}</p>
                                         {r.quotation?.note && <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">{r.quotation.note}</p>}
                                         {r.status === 'REVISION_REQUESTED' && <p className="text-xs text-amber-700 mt-1">Customer revision request: {r.quotation?.revisionNote || 'No note provided'}</p>}
                                     </div>
@@ -203,11 +205,39 @@ const SellerCustomizations = () => {
                                     </div>
                                 )}
 
-                                {r.status === 'APPROVED' && (
-                                    <p className="text-xs font-semibold text-purple-700">{r.seller?.quoteCustomerApproval ? 'Customer approved your quotation. ' : 'Quotation sent. '}Waiting for the customer to pay (online or COD).</p>
+                                {/* Approved -> seller adds the customization product (shown only to this customer,
+                                    then booked with the normal booking flow). */}
+                                {['APPROVED', 'COMPLETED'].includes(r.status) && (
+                                    <div className="rounded-xl border border-purple-100 bg-purple-50/40 p-3 space-y-2">
+                                        {r.status === 'APPROVED' && (
+                                            <p className="text-xs font-semibold text-purple-700">
+                                                {r.seller?.quoteCustomerApproval ? 'Customer approved your quotation. ' : 'Quotation sent. '}
+                                                {(r.customizationProducts || []).length ? 'Customization product added. The customer can book it now.' : 'Now add the customization product for this customer.'}
+                                            </p>
+                                        )}
+                                        {(r.customizationProducts || []).map((p) => (
+                                            <div key={p._id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                                                <div className="min-w-0">
+                                                    <p className="truncate text-xs font-bold text-slate-800">{p.name}</p>
+                                                    <p className="text-[11px] text-slate-500">
+                                                        {rs(Number(p.salePrice) > 0 ? p.salePrice : p.price)}
+                                                        {p.eventCompleted ? ' · Event completed' : (p.status === 'active' ? ' · Visible to the customer' : ' · Draft (hidden)')}
+                                                    </p>
+                                                </div>
+                                                {!p.eventCompleted && (
+                                                    <button onClick={() => navigate(`/seller/products/edit/${p._id}`)} className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700">Edit</button>
+                                                )}
+                                            </div>
+                                        ))}
+                                        {r.status === 'APPROVED' && (
+                                            <button onClick={() => navigate(`/seller/products/add?customization=${r._id}`)} className="w-full rounded-lg bg-purple-600 py-2 text-xs font-bold text-white">
+                                                + Add Customization Product
+                                            </button>
+                                        )}
+                                    </div>
                                 )}
 
-                                {['CONFIRMED', 'COMPLETED'].includes(r.status) && (
+                                {['CONFIRMED', 'COMPLETED'].includes(r.status) && r.paymentMode && (
                                     <div className="space-y-2">
                                         <p className="text-[11px] font-bold text-slate-500">Payment: {isCod ? 'Cash on Delivery' : 'Online'}{isCod && paid <= 0 && pct > 0 && advance < total ? ` · Advance to collect in cash: ${rs(advance)}` : ''}</p>
                                         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1 text-xs">

@@ -19,6 +19,7 @@ import { customerApi } from '../../services/customerApi';
 import { toast } from 'sonner';
 import { ArrowLeft, Heart, ShoppingBag, Clock, Search, Star, MessageSquare } from 'lucide-react';
 import { getColorName } from '@/shared/utils/colorName';
+import CustomizationRequestsList from '../../components/events/CustomizationRequestsList';
 
 const resolveProductImageUrl = (path) => (
     typeof path === 'string' && path.startsWith('data:') ? path : resolveImageUrl(path)
@@ -567,6 +568,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     }, [currentState.eventInfo]);
 
     const [products, setProducts] = useState([]);
+    // This customer's customization products for this seller (private, made by the seller
+    // after the quotation was approved). Shown below "Send Customization Request to Seller".
+    const [customizationProducts, setCustomizationProducts] = useState([]);
+    const [customizationReloadKey, setCustomizationReloadKey] = useState(0);
 
     // Plan My Event wishlist (separate from retail) - ids of saved products, from DB.
     const [eventWishIds, setEventWishIds] = useState(() => new Set());
@@ -799,6 +804,15 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                 const responseData = response.data?.result || response.data?.results || response.data?.data || [];
                 const sellerProducts = Array.isArray(responseData) ? responseData : (responseData.items || []);
                 setProducts(sellerProducts);
+                let myCustomizationProducts = [];
+                if (user?._id) {
+                    try {
+                        const cr = await axiosInstance.get('/customizations/my', { params: { sellerId: selectedSeller._id } });
+                        const crList = cr.data?.results || cr.data?.result || [];
+                        myCustomizationProducts = (Array.isArray(crList) ? crList : []).flatMap(r => r.customizationProducts || []);
+                    } catch { /* not logged in / network */ }
+                }
+                setCustomizationProducts(myCustomizationProducts);
 
                 // Fetch dynamic booked ticket capacity for ticket products
                 const ticketProducts = sellerProducts.filter(p => p.tickets?.length > 0);
@@ -815,7 +829,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                 }
                 try {
                     const savedSelection = JSON.parse(sessionStorage.getItem(selectedProductsStorageKey) || '[]');
-                    const productsMap = new Map(sellerProducts.map(p => [String(p._id), p]));
+                    const productsMap = new Map([...sellerProducts, ...myCustomizationProducts].map(p => [String(p._id), p]));
                     const restored = [];
                     for (const item of savedSelection) {
                         const baseProduct = productsMap.get(String(item.productId));
@@ -1044,14 +1058,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             return;
         }
         // Booking Date & Time Slot chosen at the top (same as a booking) go with the request.
+        // Date & time slot are chosen when the customization product is booked (normal booking
+        // flow); if already selected at the top they are sent only as the customer's preference.
         const customizationDate = activeDate || activeMultipleDates?.[0]?.date || '';
         const customizationTime = activeTime || activeMultipleDates?.[0]?.time || '';
-        if (!customizationDate || !customizationTime) {
-            toast.error('Please select the Booking Date and Booking Time Slot at the top first.');
-            const el = document.getElementById('event-filter-section');
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return;
-        }
         setIsSendingCustomization(true);
         // Saved as a separate Customization request (not a booking); the server also
         // posts it in the chat with the reference photo.
@@ -1074,7 +1084,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             setIsSendingCustomization(false);
             return;
         }
-        toast.success('Customization request sent. The seller will send a quotation (see My Orders > Events).');
+        toast.success('Customization request sent. The seller\'s quotation will show below.');
+        setCustomizationReloadKey(k => k + 1);
         setMaterialPreference('');
         setColorPreferences([]);
         setThemePreference('');
@@ -2846,6 +2857,63 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 </button>
                                 <p className="text-[10px] text-slate-500 text-center -mt-2">Sent separately to the seller in chat. Your booking is not changed.</p>
                             </div>}
+
+                            {/* Your requests for this seller: quotation -> Approve / Revision (not in My Orders) */}
+                            {user?._id && (
+                                <div className="mt-4">
+                                    <CustomizationRequestsList
+                                        sellerId={selectedSeller?._id}
+                                        reloadKey={customizationReloadKey}
+                                        onProducts={setCustomizationProducts}
+                                    />
+                                </div>
+                            )}
+
+                            {/* Your customization product(s): only you see them; add & book like any product */}
+                            {customizationProducts.length > 0 && (
+                                <div className="mt-4 space-y-3">
+                                    <h4 className="text-sm font-black text-slate-800 uppercase tracking-wider">Your Customization Product</h4>
+                                    {customizationProducts.map((product) => {
+                                        const matchingSelected = selectedProducts.filter(p => p._id === product._id);
+                                        const totalQuantity = matchingSelected.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
+                                        const pricing = getProductPricing(product);
+                                        const image = resolveProductImageUrl(product.mainImage || product.galleryImages?.[0]);
+                                        return (
+                                            <div key={product._id} className={`flex items-center gap-3 rounded-2xl border-2 p-3 ${totalQuantity > 0 ? 'border-purple-500 bg-purple-50/40' : 'border-purple-100 bg-white'}`}>
+                                                <button type="button" onClick={() => openProductGallery(product)} className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                                                    {image ? <img src={image} alt={product.name} className="h-full w-full object-cover" /> : <span className="text-xs text-slate-400">No image</span>}
+                                                </button>
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate text-sm font-bold text-slate-800">{product.name}</p>
+                                                    <p className="flex flex-wrap items-center gap-x-2 text-sm font-extrabold text-purple-600">
+                                                        {pricing.hasSalePrice && <span className="text-xs font-semibold text-slate-400 line-through">₹{pricing.originalPrice.toLocaleString('en-IN')}</span>}
+                                                        <span>₹{pricing.baseUnitPrice.toLocaleString('en-IN')}</span>
+                                                    </p>
+                                                    <p className="text-[10px] font-semibold text-purple-700">Made for you by the seller</p>
+                                                </div>
+                                                {totalQuantity > 0 ? (
+                                                    <div className="flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-1.5 py-1">
+                                                        <button type="button" aria-label={`Remove one ${product.name}`} onClick={() => handleProductQuantityChange(matchingSelected[0] || product, -1)} className="flex h-7 w-7 items-center justify-center rounded-md bg-white text-purple-700 hover:bg-purple-100"><RemoveIcon fontSize="small" /></button>
+                                                        <span className="min-w-5 text-center text-xs font-black text-slate-800">{totalQuantity}</span>
+                                                        <button type="button" aria-label={`Add one ${product.name}`} onClick={() => handleProductQuantityChange(matchingSelected[0] || product, 1)} className="flex h-7 w-7 items-center justify-center rounded-md bg-purple-600 text-white hover:bg-purple-700"><AddIcon fontSize="small" /></button>
+                                                    </div>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (product.variants?.length > 1 || product.hasAddOn || product.variants?.[0]?.hasAddOn) openProductGallery(product);
+                                                            else handleProductQuantityChange(product, 1);
+                                                        }}
+                                                        className="shrink-0 rounded-lg border-2 border-slate-200 bg-white px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600 hover:border-purple-500 hover:text-purple-600"
+                                                    >
+                                                        Add Item
+                                                    </button>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
                     )}
                     {/* Live Chat with Seller (Socket.io) */}

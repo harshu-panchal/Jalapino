@@ -890,6 +890,11 @@ const ProductManagement = () => {
                         <p className="text-sm font-medium text-slate-900">
                           {p.name}
                         </p>
+                        {p.customizationRequest && (
+                          <span className="mt-0.5 inline-block rounded bg-purple-50 border border-purple-200 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
+                            Customization · only for that customer
+                          </span>
+                        )}
                         {p.tickets?.length > 0 && (
                           <div className="mt-1 space-y-0.5">
                             {p.tickets.map((ticket, ticketIndex) => (

@@ -701,7 +701,7 @@ export const getMyEventBookings = async (req, res) => {
         const customerId = req.user.id || req.user._id;
         const bookings = await EventBooking.find({ customer: customerId })
             .populate('services.category', 'name icon')
-            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode')
+            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode paymentUpiId')
             .populate('selectedProducts.productId', 'name')
             .sort({ createdAt: -1 });
         return handleResponse(res, 200, 'Event bookings fetched successfully', bookings);

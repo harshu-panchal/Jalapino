@@ -69,6 +69,7 @@ const SellerProfile = () => {
     advancePaymentPercentage: 0,
     physicalPaymentEnabled: false,
     paymentQrCode: "",
+    paymentUpiId: "",
     minGuestCapacity: 1,
     maxGuestCapacity: 500,
     totalCapacity: 100,
@@ -178,6 +179,7 @@ const SellerProfile = () => {
         advancePaymentPercentage: data.advancePaymentPercentage || 0,
         physicalPaymentEnabled: data.physicalPaymentEnabled || false,
         paymentQrCode: data.paymentQrCode || "",
+        paymentUpiId: data.paymentUpiId || "",
         minGuestCapacity: data.minGuestCapacity || 1,
         maxGuestCapacity: data.maxGuestCapacity || 500,
         totalCapacity: data.totalCapacity || 100,
@@ -486,6 +488,9 @@ const SellerProfile = () => {
         payload.append("banners", file);
       });
       if (paymentQrFile) payload.append("paymentQrCodeFile", paymentQrFile);
+      // UPI ID always sent (empty clears it) when admin enabled Physical Payment.
+      if (profile?.physicalPaymentEnabled) payload.set("paymentUpiId", String(formData.paymentUpiId || "").trim());
+      else payload.delete("paymentUpiId");
 
       await sellerApi.updateProfile(payload);
       toast.success("Profile updated successfully");
@@ -1104,6 +1109,19 @@ const SellerProfile = () => {
                         <img src={paymentQrFile ? URL.createObjectURL(paymentQrFile) : formData.paymentQrCode} alt="QR Preview" className="h-24 w-24 object-contain" />
                       </div>
                     )}
+                    {/* UPI ID: customers on mobile get a "Pay with UPI App" button (PhonePe / GPay / Paytm opens with the amount). */}
+                    <label className="block pt-2 text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                      UPI ID
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.paymentUpiId || ""}
+                      onChange={(e) => setFormData({ ...formData, paymentUpiId: e.target.value })}
+                      disabled={!isEditing}
+                      placeholder="e.g. shopname@okaxis"
+                      className="w-full px-6 py-4 bg-slate-50 border-2 border-transparent rounded-lg text-sm font-bold text-slate-700 outline-none focus:bg-white focus:border-slate-100 transition-all disabled:opacity-70"
+                    />
+                    <p className="text-[11px] text-slate-500">Customers on mobile will get a "Pay with UPI App" button that opens PhonePe / GPay / Paytm with the amount filled. Money goes directly to this UPI ID.</p>
                   </div>
                 </div>
               )}

@@ -580,8 +580,9 @@ export const reuploadSellerDocuments = async (req, res) => {
                         }
                     }
 
-                    // Reset the document status so it's pending admin review again
-                    seller.documentStatuses.delete(docKey);
+                    // Marked "reuploaded" -> admin sees an alert in Waiting for Review and checks it again
+                    // (same status the seller profile upload already uses).
+                    seller.documentStatuses.set(docKey, 'reuploaded');
                     seller.markModified('documentStatuses');
                     seller.markModified('documentFiles');
                     updatedCount++;

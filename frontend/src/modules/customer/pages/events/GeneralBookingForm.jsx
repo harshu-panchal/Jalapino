@@ -886,6 +886,18 @@ const GeneralBookingForm = () => {
                             </div>
                         )}
 
+                        {paymentMethod === 'Physical' && activeVenue?.sellerId?.paymentUpiId && (
+                            <div className="mt-3 text-center space-y-1.5">
+                                <a
+                                    href={`upi://pay?pa=${encodeURIComponent(activeVenue.sellerId.paymentUpiId)}&pn=${encodeURIComponent(activeVenue.sellerId.shopName || activeVenue.sellerId.name || 'Seller')}&am=${Number(totalAmount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Ticket ${venue?.name || ''}`.trim())}`}
+                                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+                                >
+                                    Pay ₹{Number(totalAmount || 0).toLocaleString('en-IN')} with UPI App
+                                </a>
+                                <p className="text-[10px] text-slate-500">Opens PhonePe / GPay / Paytm on your phone. UPI ID: <b>{activeVenue.sellerId.paymentUpiId}</b>. After paying, enter the UTR below.</p>
+                            </div>
+                        )}
+
                         {paymentMethod === 'Physical' && (
                             <div className="mt-3 space-y-1.5">
                                 <label className="block text-xs font-black uppercase text-slate-500">UTR / Transaction ID *</label>

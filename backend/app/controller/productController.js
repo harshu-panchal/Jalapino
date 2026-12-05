@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Product from "../models/product.js";
 import { handleResponse } from "../utils/helper.js";
 import { slugify } from "../utils/slugify.js";
@@ -457,6 +458,9 @@ export const getProducts = async (req, res) => {
     let finalQuery = { ...query };
     if (enforceRadius) {
       finalQuery.status = "active";
+      // Customization products are private to one customer -> never in normal customer
+      // lists (that customer gets them separately on the seller page).
+      finalQuery.customizationRequest = null;
       finalQuery = { $and: [finalQuery, getApprovedOrLegacyFilter()] };
     } else {
       if (status && status !== "all") {
@@ -630,7 +634,12 @@ export const getSellerProducts = async (req, res) => {
       maxLimit: 100,
     });
 
-    const baseSellerQuery = { sellerId };
+    // Customization products whose customer's event is completed leave the product list
+    // (they stay in the seller's Customizations section).
+    const completedCustomizationIds = await getCompletedCustomizationProductIds({ sellerId });
+    const baseSellerQuery = completedCustomizationIds.length
+      ? { sellerId, _id: { $nin: completedCustomizationIds } }
+      : { sellerId };
     const query = { ...baseSellerQuery };
     if (stockStatus === "in") {
       query.stock = { $gt: 0 };
@@ -670,7 +679,7 @@ export const getSellerProducts = async (req, res) => {
     ] = await Promise.all([
       Product.find(query)
         .select(
-          "name slug description sku price salePrice stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants tickets ticketingSystem videoUrl createdAt",
+          "name slug description sku price salePrice stock lowStockAlert brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants tickets ticketingSystem videoUrl createdAt customizationRequest customizationCustomer",
         )
         .populate("headerId", "name")
         .populate("categoryId", "name")
@@ -774,11 +783,49 @@ export const getSellerProducts = async (req, res) => {
 /* ===============================
    CREATE PRODUCT
 ================================ */
+// Customization products (matching productFilter) whose event is COMPLETED, i.e. a completed
+// booking contains them. Used to remove them from the customer app and the seller's list.
+export const getCompletedCustomizationProductIds = async (productFilter = {}) => {
+  const customizationProducts = await Product.find({ ...productFilter, customizationRequest: { $ne: null } }).select("_id").lean();
+  if (customizationProducts.length === 0) return [];
+  const ids = customizationProducts.map((p) => p._id);
+  const EventBooking = (await import("../models/event/EventBooking.js")).default;
+  const completed = await EventBooking.distinct("selectedProducts.productId", {
+    overallStatus: "COMPLETED",
+    "selectedProducts.productId": { $in: ids },
+  });
+  const completedSet = new Set(completed.map(String));
+  return ids.filter((id) => completedSet.has(String(id)));
+};
+
+// Customization product: link to the seller's APPROVED Customization & Quotation request.
+// rawId undefined -> not sent (keep as is); "" -> remove the link; id -> link (validated).
+const resolveCustomizationLink = async (rawId, sellerId) => {
+  if (rawId === undefined) return { skip: true };
+  const id = String(rawId || "").trim();
+  if (!id || id === "null" || id === "undefined") return { clear: true };
+  if (!mongoose.Types.ObjectId.isValid(id)) return { error: "Invalid customization request" };
+  const CustomizationRequest = (await import("../models/event/CustomizationRequest.js")).default;
+  const request = await CustomizationRequest.findById(id).select("seller customer status").lean();
+  if (!request || String(request.seller) !== String(sellerId)) {
+    return { error: "Customization request not found for this seller" };
+  }
+  if (!["APPROVED", "CONFIRMED", "COMPLETED"].includes(request.status)) {
+    return { error: "The customer has not approved the quotation for this customization request yet." };
+  }
+  return { request };
+};
+
 export const createProduct = async (req, res) => {
   try {
     const role = String(req.user?.role || "").toLowerCase();
     const productData = { ...req.body };
     stripRestrictedModerationFields(productData);
+    // Customization link is set only from a validated request (never directly from the client).
+    delete productData.customizationRequest;
+    delete productData.customizationCustomer;
+    const customizationRequestId = productData.customizationRequestId;
+    delete productData.customizationRequestId;
 
     if (role === "admin") {
       if (!productData.sellerId) {
@@ -924,7 +971,37 @@ export const createProduct = async (req, res) => {
     }
     Object.assign(productData, moderationUpdate);
 
+    // Customization product (for one customer's approved quotation): linked + shown to that
+    // customer right away (no admin approval wait - it is private to that customer).
+    const customizationLink = await resolveCustomizationLink(customizationRequestId, productData.sellerId);
+    if (customizationLink.error) return handleResponse(res, 400, customizationLink.error);
+    if (customizationLink.request) {
+      productData.customizationRequest = customizationLink.request._id;
+      productData.customizationCustomer = customizationLink.request.customer;
+      if (role !== "admin") Object.assign(productData, buildSellerApprovedModerationUpdate());
+      successMessage = "Customization product created. It is shown only to this customer.";
+    }
+
     const product = await Product.create(productData);
+
+    // Customization product ready -> tell that customer (opens the seller's Plan My Event page).
+    if (product && customizationLink.request) {
+      try {
+        const [{ emitCustomerNotification }, Seller] = await Promise.all([
+          import("../modules/notifications/notification.service.js"),
+          import("../models/seller.js").then((m) => m.default),
+        ]);
+        const seller = await Seller.findById(product.sellerId).select("shopName name").lean();
+        emitCustomerNotification("EVENT_CUSTOMIZATION_CUSTOMER", {
+          userId: customizationLink.request.customer,
+          requestId: customizationLink.request._id,
+          message: `Your customization product "${product.name}" is ready. Add it and book it on the seller's page.`,
+          data: { sellerId: String(product.sellerId), sellerName: seller?.shopName || seller?.name || "" },
+        });
+      } catch (notifyErr) {
+        logger.error("Customization product notification failed", { scope: "createProduct", error: notifyErr });
+      }
+    }
 
     if (product && product._id) {
       // Enqueue search indexing asynchronously
@@ -970,6 +1047,11 @@ export const updateProduct = async (req, res) => {
     if (Object.prototype.hasOwnProperty.call(productData, "sellerId")) {
       delete productData.sellerId;
     }
+    // Customization link is set only from a validated request (never directly from the client).
+    delete productData.customizationRequest;
+    delete productData.customizationCustomer;
+    const customizationRequestId = productData.customizationRequestId;
+    delete productData.customizationRequestId;
 
     // Handle multipart files (mainImage and galleryImages)
     const files = req.files || [];
@@ -1120,6 +1202,19 @@ export const updateProduct = async (req, res) => {
     }
     Object.assign(productData, moderationUpdate);
 
+    // Customization product link (toggle ON + request chosen / toggle OFF).
+    const customizationLink = await resolveCustomizationLink(customizationRequestId, product.sellerId);
+    if (customizationLink.error) return handleResponse(res, 400, customizationLink.error);
+    if (customizationLink.clear) {
+      productData.customizationRequest = null;
+      productData.customizationCustomer = null;
+    } else if (customizationLink.request) {
+      productData.customizationRequest = customizationLink.request._id;
+      productData.customizationCustomer = customizationLink.request.customer;
+    }
+    const staysCustomization = Boolean(customizationLink.request || (customizationLink.skip && product.customizationRequest));
+    if (staysCustomization && role !== "admin") Object.assign(productData, buildSellerApprovedModerationUpdate());
+
     const updatedProduct = await Product.findByIdAndUpdate(
       id,
       { $set: productData },
@@ -1264,7 +1359,7 @@ export const getProductById = async (req, res) => {
           .populate("headerId", "name")
           .populate("categoryId", "name")
           .populate("subcategoryId", "name")
-          .populate("sellerId", "shopName name address ticketSystemEnabled addonDecorationEnabled addonDecorationPrice addonBridalEnabled addonBridalPrice addonCateringEnabled addonCateringPrice acceptsCOD acceptsRazorpay physicalPaymentEnabled paymentQrCode shopTimingsEnabled shopOpeningTime shopClosingTime shopClosedDates childTicketPolicyEnabled childFreeAgeLimit childMaxAge childTicketPrice ticketCancellationBufferEnabled ticketCancellationBuffer ticketCancellationBufferUnit advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime")
+          .populate("sellerId", "shopName name address ticketSystemEnabled addonDecorationEnabled addonDecorationPrice addonBridalEnabled addonBridalPrice addonCateringEnabled addonCateringPrice acceptsCOD acceptsRazorpay physicalPaymentEnabled paymentQrCode paymentUpiId shopTimingsEnabled shopOpeningTime shopClosingTime shopClosedDates childTicketPolicyEnabled childFreeAgeLimit childMaxAge childTicketPrice ticketCancellationBufferEnabled ticketCancellationBuffer ticketCancellationBufferUnit advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime")
           .lean(),
       getTTL("product"),
     );

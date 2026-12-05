@@ -272,6 +272,20 @@ const productSchema = new mongoose.Schema(
             trim: true,
             default: "",
         },
+        // Customization product: made by the seller for ONE customer's approved
+        // Customization & Quotation request. Shown only to that customer (on the
+        // seller's Plan My Event page) until that customer's event is completed.
+        customizationRequest: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "CustomizationRequest",
+            default: null,
+            index: true,
+        },
+        customizationCustomer: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+        },
         hasExtraDetails: {
             type: Boolean,
             default: false,

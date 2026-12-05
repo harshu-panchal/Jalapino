@@ -8,7 +8,6 @@ import { useSettings } from '@/core/context/SettingsContext';
 import { toast } from 'sonner';
 import { useLocation } from '../context/LocationContext';
 import { useCustomerMode } from '../context/CustomerModeContext';
-import CustomizationRequestsList from '../components/events/CustomizationRequestsList';
 import CustomerNotificationBell from '../components/shared/CustomerNotificationBell';
 import { getColorName } from '@/shared/utils/colorName';
 
@@ -1071,7 +1070,8 @@ const OrdersPage = () => {
                 )}
 
                 {/* Customization & Quotation requests (separate from bookings) */}
-                {activeTab === 'events' && <CustomizationRequestsList />}
+                {/* Customization requests are shown on the seller's Plan My Event page; once the customization
+                    product is booked it appears here like any other booking. */}
 
                 {activeTab === 'events' && filteredEventBookings.length === 0 && (
                     <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -1738,7 +1738,8 @@ const OrdersPage = () => {
 
             {/* Pay by QR / UPI (Physical payment) */}
             {qrPayBooking && (() => {
-                const qrSeller = (qrPayBooking.services || []).map(s => s?.seller).find(sel => sel?.paymentQrCode);
+                const qrSellers = (qrPayBooking.services || []).map(s => s?.seller).filter(Boolean);
+                const qrSeller = qrSellers.find(sel => sel?.paymentQrCode || sel?.paymentUpiId) || qrSellers[0];
                 const qrAmount = Math.round((Number(qrPayBooking.totalAmount) || 0) * getEventAdvancePercentage(qrPayBooking) / 100);
                 return (
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => !qrSubmitting && setQrPayBooking(null)}>
@@ -1751,8 +1752,20 @@ const OrdersPage = () => {
                                 <p className="text-sm font-bold text-slate-700">Pay <span className="text-purple-700">₹{qrAmount.toLocaleString('en-IN')}</span> to {qrSeller?.shopName || qrSeller?.name || 'the seller'}</p>
                                 {qrSeller?.paymentQrCode ? (
                                     <img src={qrSeller.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 object-contain rounded-xl border border-slate-100 bg-white p-2 shadow-sm" />
-                                ) : (
+                                ) : !qrSeller?.paymentUpiId ? (
                                     <p className="text-xs text-slate-500">Seller has not added a QR image. Please pay the seller directly (UPI / at the shop).</p>
+                                ) : null}
+                                {/* "Pay with UPI App": opens PhonePe / GPay / Paytm with the amount filled (mobile) */}
+                                {qrSeller?.paymentUpiId && (
+                                    <div className="space-y-1.5">
+                                        <a
+                                            href={`upi://pay?pa=${encodeURIComponent(qrSeller.paymentUpiId)}&pn=${encodeURIComponent(qrSeller.shopName || qrSeller.name || 'Seller')}&am=${Number(qrAmount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Booking ${qrPayBooking.bookingId || ''}`.trim())}`}
+                                            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+                                        >
+                                            Pay ₹{qrAmount.toLocaleString('en-IN')} with UPI App
+                                        </a>
+                                        <p className="text-[10px] text-slate-500">Opens PhonePe / GPay / Paytm on your phone. UPI ID: <b>{qrSeller.paymentUpiId}</b></p>
+                                    </div>
                                 )}
                                 <div className="text-left space-y-1.5">
                                     <label className="block text-xs font-black uppercase text-slate-500">UTR / Transaction ID *</label>

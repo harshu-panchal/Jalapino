@@ -4,6 +4,7 @@ import CustomizationRequest from '../models/event/CustomizationRequest.js';
 import EventChatSession from '../models/event/EventChatSession.js';
 import Seller from '../models/seller.js';
 import EventBooking from '../models/event/EventBooking.js';
+import Product from '../models/product.js';
 import SellerCalendar from '../models/event/SellerCalendar.js';
 import handleResponse from '../utils/helper.js';
 import { emitSellerNotification, emitCustomerNotification } from '../modules/notifications/notification.service.js';
@@ -99,10 +100,20 @@ const notifySeller = (r, message) => {
         emitSellerNotification('EVENT_CUSTOMIZATION_UPDATE', { userId: r.seller, requestId: r._id, message });
     } catch (e) { console.error('Customization seller notification error:', e); }
 };
+// Customer notification carries the seller id + name, so a click opens that seller's
+// Plan My Event page (where the customization requests are shown).
 const notifyCustomer = (r, message) => {
-    try {
-        emitCustomerNotification('EVENT_CUSTOMIZATION_CUSTOMER', { userId: r.customer, requestId: r._id, message });
-    } catch (e) { console.error('Customization customer notification error:', e); }
+    Seller.findById(r.seller?._id || r.seller).select('shopName name').lean()
+        .catch(() => null)
+        .then((seller) => {
+            emitCustomerNotification('EVENT_CUSTOMIZATION_CUSTOMER', {
+                userId: r.customer?._id || r.customer,
+                requestId: r._id,
+                message,
+                data: { sellerId: String(r.seller?._id || r.seller), sellerName: seller?.shopName || seller?.name || '' },
+            });
+        })
+        .catch((e) => console.error('Customization customer notification error:', e));
 };
 
 // Post a message into the existing customer <-> seller chat (saved in DB, live via socket).
@@ -142,13 +153,11 @@ export const createCustomizationRequest = async (req, res) => {
         if (!seller) return handleResponse(res, 404, 'Seller not found');
         if (!seller.customizationEngineEnabled) return handleResponse(res, 400, 'This seller is not taking customization requests');
 
-        // Booking date & time slot (same as a booking): must fit the seller's settings and be free.
+        // Date & time slot are now chosen when the customer BOOKS the customization product
+        // (normal booking flow with slot + calendar lock). If sent here, they are only noted.
         const eventDateStr = dateStrOf(req.body?.eventDate);
         const eventTime = String(req.body?.eventTime || '').trim();
-        const scheduleError = validateCustomizationSchedule(seller, eventDateStr, eventTime);
-        if (scheduleError) return handleResponse(res, 400, scheduleError);
-        const slotError = await findCustomizationSlotConflict({ sellerId, eventDate: eventDateStr, eventTime });
-        if (slotError) return handleResponse(res, 409, slotError);
+        const hasSchedule = Boolean(eventDateStr && eventTime);
 
         // Keep only the fields the admin enabled for this seller.
         const clean = {
@@ -168,14 +177,13 @@ export const createCustomizationRequest = async (req, res) => {
             customer: customerId,
             seller: sellerId,
             details: clean,
-            eventDate: new Date(eventDateStr),
-            eventTime,
+            ...(hasSchedule ? { eventDate: new Date(eventDateStr), eventTime } : {}),
             advancePaymentPercentage: Number(seller.advancePaymentPercentage) || 0,
         });
 
         const lines = [
             `Customization Request (${request.requestId})`,
-            `Booking Date: ${new Date(`${eventDateStr}T00:00:00`).toLocaleDateString('en-IN')} · Time Slot: ${eventTime}`,
+            hasSchedule ? `Preferred Date: ${new Date(`${eventDateStr}T00:00:00`).toLocaleDateString('en-IN')} · Time: ${eventTime}` : '',
             clean.decorationType ? `Decoration Type: ${clean.decorationType}` : '',
             clean.colors.length ? `Colors: ${clean.colors.join(', ')}` : '',
             clean.theme ? `Theme: ${clean.theme}` : '',
@@ -203,13 +211,43 @@ export const createCustomizationRequest = async (req, res) => {
     }
 };
 
+// Same product fields as the customer product list, so the customization product works
+// exactly like a normal product on the seller page (add, popup, plan summary, booking).
+const CUSTOMIZATION_PRODUCT_FIELDS = 'name slug description sku price salePrice stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus isFeatured variants tickets ticketingSystem videoUrl createdAt deliveryCoverage isDelivery isService isRental colors cancellationPolicy cancellationRules customizationRequest customizationCustomer';
+
+// Each request + the customization products the seller made for it, and whether that
+// customer's event is completed (a COMPLETED booking contains the product).
+// Customer: only active products, none after the event is completed.
+const attachCustomizationProducts = async (items, { forCustomer = false } = {}) => {
+    if (!items.length) return items;
+    const products = await Product.find({ customizationRequest: { $in: items.map(r => r._id) } })
+        .select(CUSTOMIZATION_PRODUCT_FIELDS)
+        .lean();
+    const completed = products.length
+        ? await EventBooking.distinct('selectedProducts.productId', { overallStatus: 'COMPLETED', 'selectedProducts.productId': { $in: products.map(p => p._id) } })
+        : [];
+    const completedSet = new Set(completed.map(String));
+    return items.map(r => {
+        const own = products.filter(p => String(p.customizationRequest) === String(r._id));
+        const eventCompleted = own.some(p => completedSet.has(String(p._id)));
+        const customizationProducts = forCustomer
+            ? (eventCompleted ? [] : own.filter(p => p.status === 'active'))
+            : own.map(p => ({ ...p, eventCompleted: completedSet.has(String(p._id)) }));
+        const status = eventCompleted && !['REJECTED', 'CANCELLED'].includes(r.status) ? 'COMPLETED' : r.status;
+        return { ...r, status, eventCompleted, customizationProducts };
+    });
+};
+
 export const getMyCustomizationRequests = async (req, res) => {
     try {
-        const items = await CustomizationRequest.find({ customer: customerIdOf(req) })
+        // ?sellerId= -> only this seller's requests (shown on that seller's Plan My Event page).
+        const filter = { customer: customerIdOf(req) };
+        if (req.query?.sellerId) filter.seller = String(req.query.sellerId);
+        const items = await CustomizationRequest.find(filter)
             .populate('seller', `shopName name ${QUOTE_FLAGS}`)
             .sort({ createdAt: -1 })
             .lean();
-        return handleResponse(res, 200, 'Customization requests fetched', items);
+        return handleResponse(res, 200, 'Customization requests fetched', await attachCustomizationProducts(items, { forCustomer: true }));
     } catch (error) {
         return handleResponse(res, 500, 'Failed to fetch customization requests');
     }
@@ -239,7 +277,7 @@ export const respondToCustomizationQuotation = async (req, res) => {
             request.status = 'APPROVED';
             request.quotation.approvedAt = new Date();
             await request.save();
-            notifySeller(request, `Customer approved your quotation ${money(totalOf(request))} for ${request.requestId}.`);
+            notifySeller(request, `Customer approved your quotation ${money(totalOf(request))} for ${request.requestId}. Please add the customization product for this customer (Customizations > Add Customization Product).`);
         } else if (action === 'REQUEST_REVISION') {
             request.status = 'REVISION_REQUESTED';
             request.quotation.revisionNote = String(note).trim();
@@ -370,7 +408,7 @@ export const getSellerCustomizationRequests = async (req, res) => {
             .populate('seller', QUOTE_FLAGS)
             .sort({ createdAt: -1 })
             .lean();
-        return handleResponse(res, 200, 'Customization requests fetched', items);
+        return handleResponse(res, 200, 'Customization requests fetched', await attachCustomizationProducts(items));
     } catch (error) {
         return handleResponse(res, 500, 'Failed to fetch customization requests');
     }
@@ -402,9 +440,9 @@ export const sendCustomizationQuotation = async (req, res) => {
         await request.save();
         await postChatMessage({
             customerId: request.customer, sellerId: request.seller, sender: 'seller',
-            text: `Final Quotation (${request.requestId}): ${money(amount)}${note ? `\n${note}` : ''}\n${needsApproval ? 'Please approve it in My Orders > Events.' : 'Please complete the payment in My Orders > Events.'}`,
+            text: `Final Quotation (${request.requestId}): ${money(amount)}${note ? `\n${note}` : ''}\n${needsApproval ? 'Please approve it below "Send Customization Request to Seller" on this page.' : 'The seller will now add your customization product on this page.'}`,
         }).catch(() => {});
-        notifyCustomer(request, `Your seller sent a final quotation of ${money(amount)} for ${request.requestId}. ${needsApproval ? 'Please review and approve.' : 'Please complete the payment.'}`);
+        notifyCustomer(request, `Your seller sent a final quotation of ${money(amount)} for ${request.requestId}. ${needsApproval ? 'Please review and approve it on the seller page.' : 'The seller will add your customization product on the seller page.'}`);
         return handleResponse(res, 200, 'Quotation sent to the customer', request);
     } catch (error) {
         console.error('sendCustomizationQuotation error:', error);

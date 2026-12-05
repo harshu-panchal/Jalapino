@@ -7,13 +7,14 @@ import { resolveImageUrl } from '@/core/utils/imageUtils';
 import { getStoredAuthToken } from '@core/utils/authStorage';
 import { onNotificationNew } from '@core/services/orderSocket';
 
-// Customer: My Orders > Events -> Customization & Quotation requests.
-// Separate from bookings; payment works like bookings (advance / full online, or COD).
+// Customer: Customization & Quotation requests, shown on the seller's Plan My Event page
+// (below "Send Customization Request to Seller"). After approval the seller adds a
+// customization product for this customer; it is booked with the normal booking flow.
 const STATUS = {
     REQUESTED: ['Requested', 'bg-amber-50 text-amber-700 border-amber-200'],
     QUOTED: ['Quotation Received', 'bg-indigo-50 text-indigo-700 border-indigo-200'],
     REVISION_REQUESTED: ['Revision Requested', 'bg-amber-50 text-amber-700 border-amber-200'],
-    APPROVED: ['Approved · Payment Pending', 'bg-purple-50 text-purple-700 border-purple-200'],
+    APPROVED: ['Approved', 'bg-purple-50 text-purple-700 border-purple-200'],
     CONFIRMED: ['Confirmed', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
     COMPLETED: ['Completed', 'bg-blue-50 text-blue-700 border-blue-200'],
     REJECTED: ['Declined by Seller', 'bg-rose-50 text-rose-700 border-rose-200'],
@@ -30,7 +31,9 @@ const loadRazorpay = () => new Promise((resolve) => {
     document.body.appendChild(s);
 });
 
-const CustomizationRequestsList = () => {
+// sellerId -> only this seller's requests; reloadKey -> reload after a new request is sent;
+// onProducts(list) -> the customization products made for this customer (for the seller page).
+const CustomizationRequestsList = ({ sellerId = null, reloadKey = 0, onProducts } = {}) => {
     const location = useLocation();
     const focusId = new URLSearchParams(location.search).get('customization');
     const [items, setItems] = React.useState([]);
@@ -38,13 +41,16 @@ const CustomizationRequestsList = () => {
 
     const load = React.useCallback(async () => {
         try {
-            const res = await axiosInstance.get('/customizations/my');
+            const res = await axiosInstance.get('/customizations/my', { params: sellerId ? { sellerId } : {} });
             // Backend sends lists as "results" (single items as "result").
             const list = res.data?.results || res.data?.result;
-            setItems(Array.isArray(list) ? list : []);
+            const safe = Array.isArray(list) ? list : [];
+            setItems(safe);
+            if (typeof onProducts === 'function') onProducts(safe.flatMap(r => r.customizationProducts || []));
         } catch (e) { /* not logged in / network */ }
-    }, []);
-    React.useEffect(() => { load(); }, [load]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sellerId]);
+    React.useEffect(() => { load(); }, [load, reloadKey]);
     // Live: seller sent quotation / saved cash -> reload from DB.
     React.useEffect(() => {
         const getToken = () => getStoredAuthToken('auth_customer');
@@ -57,7 +63,7 @@ const CustomizationRequestsList = () => {
 
     const replace = (updated) => {
         if (!updated?._id) return;
-        setItems(prev => prev.map(r => String(r._id) === String(updated._id) ? { ...r, ...updated, seller: r.seller } : r));
+        setItems(prev => prev.map(r => String(r._id) === String(updated._id) ? { ...r, ...updated, seller: r.seller, customizationProducts: r.customizationProducts } : r));
     };
 
     const respond = async (r, action) => {
@@ -70,7 +76,7 @@ const CustomizationRequestsList = () => {
         try {
             const res = await axiosInstance.post(`/customizations/${r._id}/respond`, { action, note });
             replace(res.data?.result);
-            toast.success(action === 'APPROVE' ? 'Quotation approved. Please complete the payment.' : 'Revision request sent to the seller');
+            toast.success(action === 'APPROVE' ? 'Quotation approved. The seller will add your customization product here.' : 'Revision request sent to the seller');
         } catch (e) {
             toast.error(e?.response?.data?.message || 'Could not save your response');
         } finally { setBusyId(null); }
@@ -211,16 +217,21 @@ const CustomizationRequestsList = () => {
                             </div>
                         )}
 
-                        {r.status === 'APPROVED' && paid <= 0 && (
-                            <div className="mt-3 flex gap-2 flex-col sm:flex-row">
-                                <button disabled={busy} onClick={() => chooseCod(r)} className="flex-1 py-2.5 text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-50">Cash on Delivery</button>
-                                <button disabled={busy} onClick={() => payOnline(r)} className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 text-white py-2.5 rounded-xl text-xs font-bold disabled:opacity-50">
-                                    <CreditCard className="h-4 w-4" /> Pay {rs(Math.min(advance, total))} Online
-                                </button>
-                            </div>
+                        {/* Approved: the seller adds your customization product; you book it like any product. */}
+                        {r.status === 'APPROVED' && !r.paymentMode && (
+                            <p className="mt-3 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-semibold text-purple-800">
+                                {(r.customizationProducts || []).length
+                                    ? '✅ Your customization product is ready below. Add it and book it like any other product.'
+                                    : '⏳ Quotation approved. The seller will add your customization product here soon.'}
+                            </p>
+                        )}
+                        {r.status === 'COMPLETED' && !r.paymentMode && (
+                            <p className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800">
+                                🎉 Event completed. You can see this booking in My Orders.
+                            </p>
                         )}
 
-                        {['CONFIRMED', 'COMPLETED'].includes(r.status) && (
+                        {['CONFIRMED', 'COMPLETED'].includes(r.status) && r.paymentMode && (
                             <>
                                 <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
                                     {rows.map(([l, v, c]) => (

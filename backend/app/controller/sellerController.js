@@ -422,6 +422,14 @@ export const updateSellerProfile = async (req, res) => {
     } else if (req.body.paymentQrCode !== undefined && seller.physicalPaymentEnabled) {
       seller.paymentQrCode = req.body.paymentQrCode;
     }
+    // UPI ID for the "Pay with UPI App" button (empty = remove). Only when Physical Payment is ON.
+    if (req.body.paymentUpiId !== undefined && seller.physicalPaymentEnabled) {
+      const upiId = String(req.body.paymentUpiId || "").trim();
+      if (upiId && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/.test(upiId)) {
+        return handleResponse(res, 400, "Please enter a valid UPI ID (for example: shopname@okaxis).");
+      }
+      seller.paymentUpiId = upiId;
+    }
 
     // Shop description: seller can edit it only when admin has enabled the toggle.
     if (req.body.description !== undefined && seller.sellerDescriptionEnabled) {

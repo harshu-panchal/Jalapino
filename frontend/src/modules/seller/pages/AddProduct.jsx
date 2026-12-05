@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { sellerApi } from "../services/sellerApi";
 import { useAuth } from "@core/context/AuthContext";
 import { eventConfigApi } from "../../customer/services/eventConfigApi";
+import CustomizationProductToggle from "../components/CustomizationProductToggle";
 
 const ToggleSwitch = ({ checked, onChange, label }) => (
   <button
@@ -312,6 +313,10 @@ const VariantDetails = ({ variant, onChange }) => {
 const AddProduct = () => {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
+  // Customization product: linked to a customer's approved quotation (?customization=<id> pre-selects it).
+  const [customizationRequestId, setCustomizationRequestId] = useState(
+    () => new URLSearchParams(window.location.search).get("customization") || ""
+  );
   const [sellerBookingProfile, setSellerBookingProfile] = useState(null);
   const profileAdvanceOrderSetting = getProfileAdvanceOrderSetting(sellerBookingProfile);
   console.log("Seller Profile in AddProduct:", user);
@@ -666,6 +671,7 @@ const AddProduct = () => {
       data.append("venueState", formData.venueState || "");
       data.append("venueCity", formData.venueCity || "");
       data.append("facilities", JSON.stringify(formData.facilities || []));
+      if (customizationRequestId) data.append("customizationRequestId", customizationRequestId);
 
       const response = await sellerApi.createProduct(data);
       const approvalStatus = response?.data?.result?.approvalStatus;
@@ -918,6 +924,9 @@ const AddProduct = () => {
           <div className="flex-1 p-8 overflow-y-auto">
             {modalTab === "general" && (
               <div className="space-y-6 animate-in fade-in slide-in-from-right-2 duration-300">
+                {user?.customizationEngineEnabled && (
+                  <CustomizationProductToggle value={customizationRequestId} onChange={setCustomizationRequestId} />
+                )}
                 <div className="space-y-1.5 flex flex-col relative">
                   <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">
                     Product Title

@@ -102,9 +102,9 @@ const CustomerNotificationBell = ({ category = "retail", className = "", iconSiz
   const getRoute = (notif) => {
     const data = notif?.data || {};
     if (isEventType(notif?.type || data.eventType)) {
-      // Customization / quotation notification -> that request in the Events tab.
+      // Customization / quotation notification -> Plan My Event (the seller page is opened in handleOpen).
       if (data.requestId) {
-        return { path: `/orders?tab=events&customization=${encodeURIComponent(data.requestId)}`, state: { tab: "events" } };
+        return { path: "/plan-my-event", customizationSeller: { id: data.sellerId || "", name: data.sellerName || "" } };
       }
       const bookingId = data.bookingId || "";
       return { path: `/orders?tab=events${bookingId ? `&bookingId=${encodeURIComponent(bookingId)}` : ""}`, state: { tab: "events" } };
@@ -131,6 +131,20 @@ const CustomerNotificationBell = ({ category = "retail", className = "", iconSiz
     const route = getRoute(notif);
     if (route) {
       setOpen(false);
+      // Customization: open that seller's Plan My Event page (same way the header search opens a seller).
+      if (route.customizationSeller?.id && route.customizationSeller?.name) {
+        try {
+          const res = await axiosInstance.get("/events/sellers/search", { params: { q: route.customizationSeller.name } });
+          const list = Array.isArray(res.data?.result) ? res.data.result : [];
+          const seller = list.find((s) => String(s._id) === String(route.customizationSeller.id));
+          if (seller) {
+            navigate("/plan-my-event", { state: { openSeller: seller } });
+            return;
+          }
+        } catch (e) {
+          /* fall back to Plan My Event home */
+        }
+      }
       navigate(route.path, route.state ? { state: route.state } : undefined);
     }
   };
