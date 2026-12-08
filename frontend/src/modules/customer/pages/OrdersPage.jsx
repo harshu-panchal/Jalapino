@@ -1769,6 +1769,7 @@ const OrdersPage = () => {
                                             Pay ₹{qrAmount.toLocaleString('en-IN')} with UPI App
                                         </a>
                                         <p className="text-[10px] text-slate-500">Opens PhonePe / GPay / Paytm on your phone. UPI ID: <b>{qrSeller.paymentUpiId}</b></p>
+                                        <p className="text-[10px] text-amber-700">If your UPI app declines the payment, scan the QR code above or enter this UPI ID manually in your UPI app.</p>
                                     </div>
                                 )}
                                 <div className="text-left space-y-1.5">
