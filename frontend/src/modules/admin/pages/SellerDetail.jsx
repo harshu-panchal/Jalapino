@@ -1297,88 +1297,8 @@ const SellerDetail = () => {
 
                                             </div>
 
-                                            {/* Optional Add-on Services */}
-                                            <div className="mb-8 mt-8 border-t border-slate-100 pt-6">
-                                                <h5 className="text-[10px] font-black text-brand-600 uppercase tracking-widest mb-4">Optional Add-on Services</h5>
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 p-6 rounded-xl border border-slate-200">
-                                                    {/* Decoration Add-on */}
-                                                    <div className="space-y-2">
-                                                        <PermissionToggle
-                                                            label="Decoration Add-on"
-                                                            description="Enable decoration service options for booking"
-                                                            checked={seller.addonDecorationEnabled}
-                                                            disabled={!isEditMode}
-                                                            onChange={handlePermissionChange('addonDecorationEnabled')}
-                                                        />
-                                                        {seller.addonDecorationEnabled && (
-                                                            <div className="flex items-center gap-2 pl-12">
-                                                                <span className="text-[10px] font-bold text-slate-500 uppercase">Price:</span>
-                                                                <input
-                                                                    type="number"
-                                                                    placeholder="Enter price"
-                                                                    value={seller.addonDecorationPrice ?? 0}
-                                                                    disabled={!isEditMode}
-                                                                    onChange={(e) => setSeller(prev => ({ ...prev, addonDecorationPrice: e.target.value }))}
-                                                                    className="w-28 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-brand-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
-                                                                />
-                                                            </div>
-                                                        )}
-                                                    </div>
-
-                                                    {/* Bridal Add-on */}
-                                                    <div className="space-y-2">
-                                                        <PermissionToggle
-                                                            label="Bridal Add-on"
-                                                            description="Enable bridal package options for booking"
-                                                            checked={seller.addonBridalEnabled}
-                                                            disabled={!isEditMode}
-                                                            activeColor="bg-pink-500" hoverColor="group-hover:text-pink-600"
-                                                            onChange={handlePermissionChange('addonBridalEnabled')}
-                                                        />
-                                                        {seller.addonBridalEnabled && (
-                                                            <div className="flex items-center gap-2 pl-12">
-                                                                <span className="text-[10px] font-bold text-slate-500 uppercase">Price:</span>
-                                                                <input
-                                                                    type="number"
-                                                                    placeholder="Enter price"
-                                                                    value={seller.addonBridalPrice ?? 0}
-                                                                    disabled={!isEditMode}
-                                                                    onChange={(e) => setSeller(prev => ({ ...prev, addonBridalPrice: e.target.value }))}
-                                                                    className="w-28 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-pink-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
-                                                                />
-                                                            </div>
-                                                        )}
-                                                    </div>
-
-                                                    {/* Catering Add-on */}
-                                                    <div className="space-y-2">
-                                                        <PermissionToggle
-                                                            label="Catering Add-on"
-                                                            description="Enable catering services for booking"
-                                                            checked={seller.addonCateringEnabled}
-                                                            disabled={!isEditMode}
-                                                            activeColor="bg-amber-500" hoverColor="group-hover:text-amber-600"
-                                                            onChange={handlePermissionChange('addonCateringEnabled')}
-                                                        />
-                                                        {seller.addonCateringEnabled && (
-                                                            <div className="flex items-center gap-2 pl-12">
-                                                                <span className="text-[10px] font-bold text-slate-500 uppercase">Price:</span>
-                                                                <input
-                                                                    type="number"
-                                                                    placeholder="Enter price"
-                                                                    value={seller.addonCateringPrice ?? 0}
-                                                                    disabled={!isEditMode}
-                                                                    onChange={(e) => setSeller(prev => ({ ...prev, addonCateringPrice: e.target.value }))}
-                                                                    className="w-28 px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-amber-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
-                                                                />
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-
                                             {/* Physical Payment Settings */}
-                                            <div className="mb-8 border-t border-slate-100 pt-6">
+                                            <div className="mb-8 mt-8 border-t border-slate-100 pt-6">
                                                 <h5 className="text-[10px] font-black text-brand-600 uppercase tracking-widest mb-4">Physical Payment Options</h5>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 p-6 rounded-xl border border-slate-200">
                                                     <PermissionToggle

@@ -1,5 +1,6 @@
 import React from 'react';
 import { toast } from 'sonner';
+import { getColorName } from '@/shared/utils/colorName';
 import axiosInstance from '@core/api/axios';
 import { resolveImageUrl } from '@/core/utils/imageUtils';
 import { getStoredAuthToken } from '@core/utils/authStorage';
@@ -155,7 +156,7 @@ const SellerCustomizations = () => {
                                         <p className="flex flex-wrap items-center gap-1"><span className="font-bold text-slate-500">Colors:</span>
                                             {d.colors.map((c, i) => (
                                                 <span key={i} className="inline-flex items-center gap-1 border border-slate-200 rounded px-1.5 py-0.5">
-                                                    <span className="w-3 h-3 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{c}
+                                                    <span className="w-3 h-3 rounded-full border border-slate-300" style={{ backgroundColor: c }} />{getColorName(c) === c ? c : `${getColorName(c)} (${c})`}
                                                 </span>
                                             ))}
                                         </p>

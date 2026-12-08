@@ -71,6 +71,13 @@ export const createRazorpayEcommerceOrder = async (req, res) => {
                 }
                 const balance = round2(Number(booking.totalAmount || 0) - Number(booking.amountPaid || 0));
                 if (!(balance > 0)) return handleResponse(res, 409, 'This booking is already paid.');
+                // Online: admin must have kept Razorpay enabled for the seller (Payment Options toggle).
+                const Seller = (await import('../models/seller.js')).default;
+                const sellerIds = (booking.services || []).map(s => s.seller).filter(Boolean);
+                const sellers = await Seller.find({ _id: { $in: sellerIds } }).select('acceptsRazorpay').lean();
+                if (sellers.some(s => s.acceptsRazorpay === false)) {
+                    return handleResponse(res, 400, 'Online payment is not available for this seller.');
+                }
                 const { checkEventBookingStillAvailable, EVENT_PAYMENT_HOLD_MS } = await import('./eventBookingController.js');
                 const unavailable = await checkEventBookingStillAvailable(booking);
                 if (unavailable) return handleResponse(res, 409, unavailable);

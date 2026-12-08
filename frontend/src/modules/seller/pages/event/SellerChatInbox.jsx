@@ -7,6 +7,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { resolveImageUrl } from '@/core/utils/imageUtils';
+import { getColorName } from '@/shared/utils/colorName';
 
 const SellerChatInbox = () => {
     const [chats, setChats] = useState([]);
@@ -261,7 +262,7 @@ const SellerChatInbox = () => {
                                                     const text = legacyImg ? String(msg.text).replace(/\n?Reference Photo:\s*\S+/, '') : msg.text;
                                                     return (
                                                         <>
-                                                            {text}
+                                                            {String(text || '').replace(/^Colors:.*$/m, (line) => line.replace(/#[0-9a-f]{6}\b/gi, (c) => `${getColorName(c)} (${c})`))}
                                                             {img && (
                                                                 <a href={img} target="_blank" rel="noreferrer" className="block mt-2">
                                                                     <img src={img} alt="Reference" className="max-h-56 rounded-lg border border-slate-200 bg-white object-cover" />

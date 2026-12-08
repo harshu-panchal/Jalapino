@@ -872,7 +872,11 @@ const PlanMyEventPage = () => {
     const openSellerFromSearch = useCallback((seller) => {
         if (!seller?._id) return;
         const sellerCatIds = (seller.serviceCategories || []).map(c => String(c?._id || c));
-        const matchedCat = categories.find(c => sellerCatIds.includes(String(c._id)));
+        // Seller without service categories: match by name in the seller's category / main products
+        // text (same rule the category seller list uses), so date filters & event details still show.
+        const sellerCatText = `${seller.category || ''} ${seller.mainProducts || ''}`.toLowerCase();
+        const matchedCat = categories.find(c => sellerCatIds.includes(String(c._id)))
+            || categories.find(c => c?.name && sellerCatText.includes(String(c.name).toLowerCase()));
         setActiveCategory(matchedCat || null);
         setSelectedSellerDetail(seller);
     }, [categories]);

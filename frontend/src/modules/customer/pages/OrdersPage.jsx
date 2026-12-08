@@ -338,7 +338,7 @@ const OrdersPage = () => {
         };
 
         fetchOrders();
-    }, []);
+    }, [routerLocation.key]); // re-fetch when opened again from a notification (same page, no refresh needed)
 
     const handleCancelEvent = async (id) => {
         // Show the seller's policy + the refund the customer will get if they cancel now.
@@ -603,6 +603,8 @@ const OrdersPage = () => {
         const sellers = (booking?.services || []).map(s => s?.seller).filter(Boolean);
         return sellers.length > 0 && sellers.every(sel => sel?.physicalPaymentEnabled);
     };
+    // COD / Razorpay: shown only when admin kept it enabled for the seller (Payment Options).
+    const sellersAllow = (booking, field) => (booking?.services || []).map(s => s?.seller).filter(Boolean).every(sel => sel?.[field] !== false);
     const handleQrPayment = async () => {
         if (!qrPayBooking) return;
         if (qrUtr.trim().length < 4) {
@@ -706,7 +708,7 @@ const OrdersPage = () => {
             }
 
             const options = {
-                key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+                key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
                 amount: rzpRes.data.result.amount,
                 currency: "INR",
                 name: "Jalpaino Events",
@@ -1322,12 +1324,14 @@ const OrdersPage = () => {
 
                             {booking.overallStatus === 'PAYMENT_PENDING' && (
                                 <div className="flex gap-2 border-t border-slate-100 pt-3 flex-col sm:flex-row">
+                                    {sellersAllow(booking, 'acceptsCOD') && (
                                     <button 
                                         onClick={() => handleCODPayment(booking)}
                                         className="flex-1 flex items-center justify-center py-2.5 text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition-colors"
                                     >
                                         Cash on Delivery
                                     </button>
+                                    )}
                                     {canPayByQr(booking) && (
                                         <button
                                             onClick={() => { setQrPayBooking(booking); setQrUtr(''); }}
@@ -1337,7 +1341,7 @@ const OrdersPage = () => {
                                         </button>
                                     )}
                                     
-                                    {(settings?.paymentControl?.paymentGateway && settings?.paymentControl?.paymentGateway !== 'none') && (
+                                    {(settings?.paymentControl?.paymentGateway && settings?.paymentControl?.paymentGateway !== 'none') && sellersAllow(booking, 'acceptsRazorpay') && (
                                         <button
                                             onClick={() => handleRazorpayPayment(booking)}
                                             className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white py-2.5 rounded-xl text-xs font-bold transition-all shadow-lg shadow-purple-200"
@@ -1396,7 +1400,7 @@ const OrdersPage = () => {
 
                             {booking.overallStatus !== 'CANCELLED' && booking.overallStatus !== 'PAYMENT_PENDING' && (
                                 <div className="flex gap-2 border-t border-slate-100 pt-3 flex-wrap">
-                                    {booking.paymentStatus === 'ADVANCE_PAID' && booking.overallStatus === 'COMPLETED' && (
+                                    {booking.paymentStatus === 'ADVANCE_PAID' && booking.overallStatus === 'COMPLETED' && sellersAllow(booking, 'acceptsRazorpay') && (
                                         <button 
                                             onClick={() => handleRemainingPayment(booking)}
                                             className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white py-2.5 rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-200 mb-1"
@@ -1408,10 +1412,10 @@ const OrdersPage = () => {
 
                                     {booking.paymentStatus === 'ADVANCE_PAID' && booking.overallStatus === 'COMPLETED' && Number(booking.amountPaid) > 0 && (
                                         String(booking.paymentMode || '').toUpperCase() === 'COD' ? (
-                                            <div className="w-full text-center bg-amber-50 border border-amber-200 text-amber-800 py-2.5 rounded-xl text-xs font-bold mb-1">
-                                                Pay ₹{getEventRemainingDue(booking).toLocaleString('en-IN')} in Cash (COD) to the seller
+                                            <div className="w-full text-left bg-amber-50 border border-dashed border-amber-200 text-amber-800 py-2 px-3 rounded-lg text-[11px] font-medium mb-1">
+                                                ℹ️ Balance ₹{getEventRemainingDue(booking).toLocaleString('en-IN')} is to be paid in Cash (COD) to the seller. No action needed here — the seller will confirm after receiving the cash.
                                             </div>
-                                        ) : (
+                                        ) : sellersAllow(booking, 'acceptsCOD') && (
                                             <button
                                                 onClick={() => handleRemainingCOD(booking)}
                                                 className="w-full flex items-center justify-center gap-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 py-2.5 rounded-xl text-xs font-bold transition-all mb-1"

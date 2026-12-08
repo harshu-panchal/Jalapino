@@ -190,6 +190,14 @@ const EventReservations = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [selectedRes, setSelectedRes] = useState(null);
     const [modalOpen, setModalOpen] = useState(false);
+    // While the detail popup is open, the page behind must not scroll (wheel, touch or keyboard).
+    useEffect(() => {
+        if (!modalOpen) return;
+        const root = document.documentElement;
+        const prev = root.style.overflow;
+        root.style.overflow = 'hidden';
+        return () => { root.style.overflow = prev; };
+    }, [modalOpen]);
     const [actionLoading, setActionLoading] = useState(false);
     const [loadingResId, setLoadingResId] = useState(null);
     const [filter, setFilter] = useState('all');
@@ -673,6 +681,7 @@ const EventReservations = () => {
                 }}
                 maxWidth="sm"
                 fullWidth
+                data-lenis-prevent
                 PaperProps={{
                     sx: {
                         borderRadius: { xs: 3, sm: 4 },
@@ -683,7 +692,7 @@ const EventReservations = () => {
                 }}
             >
                 {selectedRes && (
-                    <div data-lenis-prevent className="p-4 sm:p-6 overflow-y-auto max-h-[85vh]">
+                    <div data-lenis-prevent tabIndex={-1} ref={(el) => { if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true }); }} className="p-4 sm:p-6 overflow-y-auto overscroll-contain max-h-[85vh] outline-none">
                         <div className="flex justify-between items-start mb-4 sm:mb-6 gap-2">
                             <div className="min-w-0 flex-1">
                                 <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-100 mb-1 inline-block">

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { getColorName } from '@/shared/utils/colorName';
 import Button from "@shared/components/ui/Button";
 import Badge from "@shared/components/ui/Badge";
 import {
@@ -497,7 +498,7 @@ const AddProduct = () => {
         }
         setDbPaymentModes(Array.isArray(payModesRes) ? payModesRes : []);
         setDbDeliveryCoverageTypes(Array.isArray(coverageTypesRes) ? coverageTypesRes : []);
-        setDbProductColors(Array.isArray(productColorsRes) ? productColorsRes : []);
+        setDbProductColors((Array.isArray(productColorsRes) ? productColorsRes : []).map(c => (c && typeof c === 'object' && !c.name && !c.value && !c.id) ? Object.values(c).join('') : c));
         if (payModesRes?.length) {
           setFormData((prev) => prev.paymentMode ? prev : { ...prev, paymentMode: payModesRes[0].id });
         }
@@ -807,13 +808,13 @@ const AddProduct = () => {
   const handleVideoPayRazorpay = async () => {
     if (!videoPayment || !videoPayment.razorpayOrder) return;
     try {
-      if (!window.Razorpay || !import.meta.env.VITE_RAZORPAY_KEY_ID) {
+      if (!window.Razorpay) {
         toast.error('Online payment is not available right now. Please try again later.');
         return;
       }
       const order = videoPayment.razorpayOrder;
       const options = {
-        key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
         amount: order.amount,
         currency: order.currency,
         name: 'Jalapino',
@@ -1473,7 +1474,7 @@ const AddProduct = () => {
                           return (
                             <div key={color} className="flex items-center gap-1.5 bg-white border border-slate-200 text-slate-700 px-2 py-1.5 rounded-md text-[10px] font-bold shadow-sm">
                               {isHex && <span className="w-3 h-3 rounded-full border border-slate-300" style={{ backgroundColor: color }}></span>}
-                              <span>{color}</span>
+                              <span>{isHex ? `${getColorName(color)} (${color})` : color}</span>
                               <button type="button" className="ml-1 text-slate-400 hover:text-rose-500" onClick={() => setFormData(prev => ({ ...prev, colors: prev.colors.filter(c => c !== color) }))}>
                                 <HiOutlineXMark className="h-3.5 w-3.5" />
                               </button>
@@ -2218,7 +2219,7 @@ const AddProduct = () => {
                       />
                       <HiOutlineFilm className="h-8 w-8 text-slate-400 mb-2" />
                       <p className="text-sm font-semibold text-slate-700">Click or drag a video file to upload</p>
-                      <p className="text-xs text-slate-500 mt-1">Storage limits apply. Extra MBs will be charged.</p>
+                      <p className="text-xs text-slate-500 mt-1">Free: 1 video up to 50 seconds and 50 MB. Longer or larger videos use your Video Subscription storage. Above that limit, extra MBs are charged per MB and must be paid online (Razorpay) before upload - the exact amount is shown first. Max size: 100 MB.</p>
                     </div>
 
                     {formData.videoUrl && (

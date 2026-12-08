@@ -2724,7 +2724,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                 className={`w-3.5 h-3.5 rounded-full border ${isSelected ? 'border-white/50' : 'border-slate-200'}`}
                                                                 style={{ backgroundColor: color }}
                                                             />
-                                                            {color}
+                                                            {getColorName(color) === color ? color : `${getColorName(color)} (${color})`}
                                                         </button>
                                                     );
                                                 })}
@@ -2740,7 +2740,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         style={{ backgroundColor: color }}
                                                         aria-hidden="true"
                                                     />
-                                                    {color}
+                                                    {getColorName(color) === color ? color : `${getColorName(color)} (${color})`}
                                                     <button
                                                         onClick={() => setColorPreferences(prev => prev.filter((_, i) => i !== idx))}
                                                         className="ml-1 text-slate-400 hover:text-red-500 font-bold"
@@ -2879,7 +2879,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         const pricing = getProductPricing(product);
                                         const image = resolveProductImageUrl(product.mainImage || product.galleryImages?.[0]);
                                         return (
-                                            <div key={product._id} className={`flex items-center gap-3 rounded-2xl border-2 p-3 ${totalQuantity > 0 ? 'border-purple-500 bg-purple-50/40' : 'border-purple-100 bg-white'}`}>
+                                            <div key={product._id} className={`rounded-2xl border-2 p-3 ${totalQuantity > 0 ? 'border-purple-500 bg-purple-50/40' : 'border-purple-100 bg-white'}`}>
+                                            <div className="flex items-center gap-3">
                                                 <button type="button" onClick={() => openProductGallery(product)} className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                                                     {image ? <img src={image} alt={product.name} className="h-full w-full object-cover" /> : <span className="text-xs text-slate-400">No image</span>}
                                                 </button>
@@ -2908,6 +2909,31 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     >
                                                         Add Item
                                                     </button>
+                                                )}
+                                            </div>
+                                                {/* Product colors set by the seller (same chooser as normal products) */}
+                                                {Array.isArray(product.colors) && product.colors.length > 0 && (
+                                                    <div className="mt-3 rounded-xl border border-purple-100 bg-white p-3">
+                                                        <p className="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-500">{totalQuantity > 0 ? `Choose colors for ${product.name}` : 'Available colors'}</p>
+                                                        <div className="flex flex-wrap gap-2">
+                                                            {[...new Set([...product.colors, ...(matchingSelected[0]?.selectedColors || [])])].map((color, colorIndex) => {
+                                                                const isColorSelected = (matchingSelected[0]?.selectedColors || []).includes(color);
+                                                                return (
+                                                                    <button
+                                                                        key={`${color}-${colorIndex}`}
+                                                                        type="button"
+                                                                        aria-pressed={isColorSelected}
+                                                                        disabled={!(totalQuantity > 0)}
+                                                                        onClick={() => handleProductColorToggle(product._id, color)}
+                                                                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${isColorSelected ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-slate-200 bg-white text-slate-600 hover:border-purple-300'}`}
+                                                                    >
+                                                                        <span className="h-3.5 w-3.5 rounded-full border border-slate-200" style={{ backgroundColor: color }} />
+                                                                        <span title={color}>{getColorName(color)}</span>
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    </div>
                                                 )}
                                             </div>
                                         );
@@ -2976,7 +3002,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     const text = legacyImg ? String(msg.text).replace(/\n?Reference Photo:\s*\S+/, '') : msg.text;
                                                     return (
                                                         <>
-                                                            {text}
+                                                            {String(text || '').replace(/^Colors:.*$/m, (line) => line.replace(/#[0-9a-f]{6}\b/gi, (c) => `${getColorName(c)} (${c})`))}
                                                             {img && (
                                                                 <a href={img} target="_blank" rel="noreferrer" className="block mt-2">
                                                                     <img src={img} alt="Reference" className="max-h-40 rounded-lg border border-white/40 bg-white object-cover" />

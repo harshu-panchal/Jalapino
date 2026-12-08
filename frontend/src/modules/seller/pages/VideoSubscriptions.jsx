@@ -73,7 +73,7 @@ const VideoSubscriptions = () => {
         if (!payModal) return;
         setProcessing(true);
         try {
-            if (!window.Razorpay || !import.meta.env.VITE_RAZORPAY_KEY_ID) {
+            if (!window.Razorpay) {
               toast.error('Online payment is not available right now. Please try again later.');
               setProcessing(false);
               return;
@@ -102,7 +102,7 @@ const VideoSubscriptions = () => {
 
             // Step 2: Open Razorpay checkout
             const options = {
-                key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+                key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
                 amount: order.amount,
                 currency: order.currency,
                 name: 'Jalapino',

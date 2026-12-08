@@ -701,7 +701,7 @@ export const getMyEventBookings = async (req, res) => {
         const customerId = req.user.id || req.user._id;
         const bookings = await EventBooking.find({ customer: customerId })
             .populate('services.category', 'name icon')
-            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode paymentUpiId')
+            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode paymentUpiId acceptsCOD acceptsRazorpay')
             .populate('selectedProducts.productId', 'name')
             .sort({ createdAt: -1 });
         return handleResponse(res, 200, 'Event bookings fetched successfully', bookings);
@@ -774,6 +774,15 @@ export const updateEventBooking = async (req, res) => {
         }
         if (paymentMode && !['COD', 'ONLINE', 'PHYSICAL'].includes(paymentMode)) {
             return handleResponse(res, 400, 'Invalid payment mode');
+        }
+        // COD: admin must have kept COD enabled for the seller (Payment Options toggle).
+        if (paymentMode === 'COD' && (overallStatus === 'CONFIRMED' || booking.paymentMode !== 'COD')) {
+            const Seller = (await import('../models/seller.js')).default;
+            const sellerIds = (booking.services || []).map(s => s.seller).filter(Boolean);
+            const sellers = await Seller.find({ _id: { $in: sellerIds } }).select('acceptsCOD').lean();
+            if (sellers.some(s => s.acceptsCOD === false)) {
+                return handleResponse(res, 400, 'Cash on Delivery is not available for this seller.');
+            }
         }
 
         // Update fields if provided

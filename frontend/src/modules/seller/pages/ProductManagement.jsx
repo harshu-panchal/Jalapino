@@ -475,13 +475,13 @@ const ProductManagement = () => {
   const handleVideoPayRazorpay = async () => {
     if (!videoPayment || !videoPayment.razorpayOrder) return;
     try {
-      if (!window.Razorpay || !import.meta.env.VITE_RAZORPAY_KEY_ID) {
+      if (!window.Razorpay) {
         toast.error('Online payment is not available right now. Please try again later.');
         return;
       }
       const order = videoPayment.razorpayOrder;
       const options = {
-        key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
         amount: order.amount,
         currency: order.currency,
         name: 'Jalapino',
@@ -2022,7 +2022,7 @@ const ProductManagement = () => {
                               />
                               <HiOutlineFilm className="h-8 w-8 text-slate-400 mb-2" />
                               <p className="text-sm font-semibold text-slate-700">Click or drag a video file to upload</p>
-                              <p className="text-xs text-slate-500 mt-1">Storage limits apply. Extra MBs will be charged.</p>
+                              <p className="text-xs text-slate-500 mt-1">Free: 1 video up to 50 seconds and 50 MB. Longer or larger videos use your Video Subscription storage. Above that limit, extra MBs are charged per MB and must be paid online (Razorpay) before upload - the exact amount is shown first. Max size: 100 MB.</p>
                             </div>
                             
                             {formData.videoUrl && (
