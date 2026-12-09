@@ -2891,7 +2891,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 }}
                                                 className={`rounded-2xl border-2 p-3 cursor-pointer ${totalQuantity > 0 ? 'border-purple-500 bg-purple-50/40' : 'border-purple-100 bg-white'}`}
                                             >
-                                            <div className="flex items-center gap-3">
+                                            <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
                                                 <button type="button" onClick={() => openProductGallery(product)} className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                                                     {image ? <img src={image} alt={product.name} className="h-full w-full object-cover" /> : <span className="text-xs text-slate-400">No image</span>}
                                                 </button>
@@ -2901,17 +2901,18 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         {pricing.hasSalePrice && <span className="text-xs font-semibold text-slate-400 line-through">₹{pricing.originalPrice.toLocaleString('en-IN')}</span>}
                                                         <span>₹{pricing.baseUnitPrice.toLocaleString('en-IN')}</span>
                                                     </p>
-                                                    <p className="text-[10px] font-semibold text-purple-700">Made for you by the seller</p>
+                                                    <p className="text-[10px] font-semibold leading-snug text-purple-700">Made for you by the seller</p>
                                                     {(() => {
                                                         const cap = getProductCapacityConfig(product, product.variants?.[0]);
                                                         if (!cap || !selectedSeller?.capacityEnabled) return null;
                                                         return (
-                                                            <p className="mt-0.5 text-[10px] font-bold text-purple-700">
+                                                            <p className="mt-1 inline-flex whitespace-nowrap rounded-md bg-purple-50 px-1.5 py-0.5 text-[10px] font-bold text-purple-700">
                                                                 Capacity: Min = {cap.minimum}, Max = {cap.maximum > 0 ? cap.maximum : 'No limit'}
                                                             </p>
                                                         );
                                                     })()}
                                                 </div>
+                                                <div className="flex w-full shrink-0 justify-end sm:w-auto">
                                                 {totalQuantity > 0 ? (
                                                     <div className="flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-1.5 py-1">
                                                         <button type="button" aria-label={`Remove one ${product.name}`} onClick={() => handleProductQuantityChange(matchingSelected[0] || product, -1)} className="flex h-7 w-7 items-center justify-center rounded-md bg-white text-purple-700 hover:bg-purple-100"><RemoveIcon fontSize="small" /></button>
@@ -2930,6 +2931,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         Add Item
                                                     </button>
                                                 )}
+                                                </div>
                                             </div>
                                                 {/* Product colors set by the seller (same chooser as normal products) */}
                                                 {Array.isArray(product.colors) && product.colors.length > 0 && (

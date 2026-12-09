@@ -492,7 +492,7 @@ const PlanMyEventPage = () => {
                 const bySeller = new Map();
                 items.filter(p => p.videoUrl && (p.sellerId?._id || p.sellerId)).forEach((p) => {
                     const id = String(p.sellerId?._id || p.sellerId);
-                    if (!bySeller.has(id)) bySeller.set(id, { _id: id, shopName: p.sellerId?.shopName || '', image: p.mainImage || '', reelCount: 0 });
+                    if (!bySeller.has(id)) bySeller.set(id, { _id: id, shopName: p.sellerId?.shopName || '', image: p.mainImage || '', reelCount: 0, firstReelId: String(p._id || p.id || '') });
                     bySeller.get(id).reelCount += 1;
                 });
                 setReelSellers([...bySeller.values()]);
@@ -1192,7 +1192,7 @@ const PlanMyEventPage = () => {
                                                 {reelSellers.length > 0 ? (
                                                     <div className="flex gap-3 overflow-x-auto pb-1 snap-x no-scrollbar" style={{ WebkitOverflowScrolling: 'touch' }}>
                                                         {reelSellers.map(s => (
-                                                            <div key={s._id} className="snap-start shrink-0 w-32 bg-white/10 rounded-xl p-2 cursor-pointer hover:bg-white/20 transition-all border border-white/5 shadow-sm" onClick={() => navigate(`/reels?type=retail&module=plan_my_event&sellerId=${s._id}`)}>
+                                                            <div key={s._id} className="snap-start shrink-0 w-32 bg-white/10 rounded-xl p-2 cursor-pointer hover:bg-white/20 transition-all border border-white/5 shadow-sm" onClick={() => navigate(`/reels?type=retail&module=plan_my_event${s.firstReelId ? `&productId=${encodeURIComponent(s.firstReelId)}` : ''}`)}>
                                                                 <div className="w-full h-16 bg-black/30 rounded-lg mb-2 overflow-hidden flex items-center justify-center relative shadow-inner group">
                                                                     <span className="text-2xl text-white/70 z-10 drop-shadow-md group-hover:scale-110 transition-transform">▶</span>
                                                                     {s.image ? <img src={resolveImageUrl(s.image)} alt={s.shopName} className="absolute inset-0 w-full h-full object-cover opacity-60 group-hover:opacity-50 transition-opacity" /> : <span className="text-white/50 text-[10px] font-medium absolute z-0">No image</span>}
