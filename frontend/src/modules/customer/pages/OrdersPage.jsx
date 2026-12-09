@@ -598,6 +598,8 @@ const OrdersPage = () => {
     // Physical / QR payment: customer pays the seller's QR, enters UTR; seller verifies it.
     const [qrPayBooking, setQrPayBooking] = useState(null);
     const [qrUtr, setQrUtr] = useState('');
+    // Selected product whose Cancellation & Refund details are open (booking id + line index).
+    const [openPolicyKey, setOpenPolicyKey] = useState(null);
     const [qrSubmitting, setQrSubmitting] = useState(false);
     const canPayByQr = (booking) => {
         const sellers = (booking?.services || []).map(s => s?.seller).filter(Boolean);
@@ -1200,15 +1202,75 @@ const OrdersPage = () => {
                                                         ))}
                                                     </div>
                                                 )}
-                                                {(String(product.cancellationPolicy || '').trim() !== '' || (product.cancellationRules || []).length > 0) && (
-                                                    <div className="mt-1 ml-2 rounded-md border border-rose-100 bg-rose-50/70 px-2 py-1 text-[10px] text-rose-800 whitespace-pre-line">
-                                                        <span className="font-bold uppercase tracking-wider">Cancellation & Refund: </span>
-                                                        {formatRefundRules(product.cancellationRules).length > 0 && (
-                                                            <div className="font-semibold">{formatRefundRules(product.cancellationRules).join(' · ')}</div>
-                                                        )}
-                                                        {String(product.cancellationPolicy || '').trim() !== '' && <div>{product.cancellationPolicy}</div>}
-                                                    </div>
-                                                )}
+                                                {(String(product.cancellationPolicy || '').trim() !== '' || (product.cancellationRules || []).length > 0) && (() => {
+                                                    const policyKey = `${booking._id}-${productIndex}`;
+                                                    const isOpen = openPolicyKey === policyKey;
+                                                    const policyText = String(product.cancellationPolicy || '').trim();
+                                                    // Same slabs as formatRefundRules; amount = this product's share of the amount paid.
+                                                    const sortedRules = [...(product.cancellationRules || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
+                                                    const bookingTotal = Number(booking.totalAmount) || 0;
+                                                    const productTotal = Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))) || 0;
+                                                    const productPaid = bookingTotal > 0 ? previewEventRefund(booking).paid * (productTotal / bookingTotal) : 0;
+                                                    const refundRows = sortedRules.map((r, i) => ({
+                                                        label: i === 0 ? `${r.hoursBefore}+ hrs before event` : `${r.hoursBefore}–${sortedRules[i - 1].hoursBefore} hrs before event`,
+                                                        percent: Math.min(100, Math.max(0, Number(r.refundPercent) || 0)),
+                                                    }));
+                                                    const lastRule = sortedRules[sortedRules.length - 1];
+                                                    if (lastRule && Number(lastRule.hoursBefore) > 0) refundRows.push({ label: `Less than ${lastRule.hoursBefore} hrs before event`, percent: 0 });
+                                                    return (
+                                                        <div className="mt-1.5 ml-2 sm:max-w-sm rounded-lg border border-rose-100 bg-rose-50/70 p-2 text-[10px]">
+                                                            <p className="font-bold uppercase tracking-wider text-rose-800">Cancellation & Refund</p>
+                                                            <p className="text-rose-700">Refund depends on how early you cancel before the event.</p>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setOpenPolicyKey(isOpen ? null : policyKey)}
+                                                                className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md border border-purple-300 bg-white px-2 py-1.5 text-[10px] font-bold text-purple-700 hover:bg-purple-50"
+                                                            >
+                                                                {isOpen ? 'Hide' : 'View'} Policy, Cancel & Refund
+                                                                <ChevronRight size={12} className={`transition-transform ${isOpen ? '-rotate-90' : 'rotate-90'}`} />
+                                                            </button>
+                                                            {isOpen && (
+                                                                <div className="mt-1.5 space-y-1.5">
+                                                                    {policyText !== '' && (
+                                                                        <div className="rounded-md border border-slate-100 bg-white p-2">
+                                                                            <p className="mb-0.5 font-bold uppercase tracking-wider text-purple-800">Policy</p>
+                                                                            <p className="whitespace-pre-line text-slate-600">{policyText}</p>
+                                                                        </div>
+                                                                    )}
+                                                                    {refundRows.length > 0 && (
+                                                                        <div className="rounded-md border border-slate-100 bg-white p-2">
+                                                                            <p className="mb-1 font-bold uppercase tracking-wider text-purple-800">Cancel & Refund</p>
+                                                                            <div className="space-y-1">
+                                                                                {refundRows.map((row, rowIndex) => {
+                                                                                    const tone = row.percent >= 100
+                                                                                        ? ['bg-emerald-50', 'bg-emerald-500', 'bg-emerald-100 text-emerald-700']
+                                                                                        : row.percent > 0
+                                                                                            ? ['bg-amber-50', 'bg-amber-500', 'bg-amber-100 text-amber-700']
+                                                                                            : ['bg-rose-50', 'bg-rose-500', 'bg-rose-100 text-rose-700'];
+                                                                                    const backAmount = Math.round(productPaid * row.percent) / 100;
+                                                                                    return (
+                                                                                        <div key={rowIndex} className={`flex items-center gap-2 rounded-md px-2 py-1.5 ${tone[0]}`}>
+                                                                                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone[1]}`} />
+                                                                                            <div className="min-w-0 flex-1">
+                                                                                                <p className="font-semibold text-slate-700">{row.label}</p>
+                                                                                                <p className="text-[9px] text-slate-500">
+                                                                                                    {row.percent === 0 ? 'No amount refunded' : productPaid > 0 ? `₹${backAmount.toLocaleString('en-IN')} back` : `${row.percent}% of the amount paid`}
+                                                                                                </p>
+                                                                                            </div>
+                                                                                            <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${tone[2]}`}>
+                                                                                                {row.percent > 0 ? `${row.percent}% refund` : 'No refund'}
+                                                                                            </span>
+                                                                                        </div>
+                                                                                    );
+                                                                                })}
+                                                                            </div>
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                             </div>
                                         ))}
                                     </div>

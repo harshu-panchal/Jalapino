@@ -1701,13 +1701,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const content = (
         <div className="max-w-5xl mx-auto px-4 pt-4 pb-24">
             {/* Header Strip with Back Action */}
-            <div className="flex items-center gap-3 mb-6 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-                <button onClick={handleBackClick} className="p-2 rounded-full hover:bg-slate-100 transition-colors">
+            <div className="flex items-center gap-3 mb-6 bg-gradient-to-r from-purple-50 via-pink-50 to-amber-50 p-4 rounded-2xl border border-white ring-1 ring-purple-100 shadow-[0_6px_0_0_rgba(196,181,253,0.45),0_10px_24px_-8px_rgba(147,51,234,0.25)]">
+                <button onClick={handleBackClick} className="p-2 rounded-full bg-white text-purple-700 shadow-[0_3px_0_0_rgba(196,181,253,0.7),0_4px_10px_-2px_rgba(147,51,234,0.25)] hover:bg-purple-50 active:translate-y-0.5 active:shadow-[0_1px_0_0_rgba(196,181,253,0.7)] transition-all">
                     <ArrowBackIcon />
                 </button>
                 <div>
-                    <h1 className="text-lg font-bold text-slate-800 leading-tight">Back to Sellers</h1>
-                    <p className="text-[10px] text-slate-500 font-medium">Select items & options offered by {selectedSeller?.shopName || selectedSeller?.name}</p>
+                    <h1 className="text-lg font-bold text-purple-900 leading-tight">Back to Sellers</h1>
+                    <p className="text-[10px] text-purple-700/80 font-medium">Select items & options offered by {selectedSeller?.shopName || selectedSeller?.name}</p>
                 </div>
             </div>
 
@@ -2842,7 +2842,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Customer & Seller Chat · Notes</label>
                                         <textarea
                                             rows={3}
-                                            placeholder="Write specific guidelines, food allergy notices, or schedule requests for the seller..."
+                                            placeholder="Add booking remarks for the seller (e.g. event requirements, guest count, preferred setup or any special request)..."
                                             value={customNotes}
                                             onChange={(e) => setCustomNotes(e.target.value)}
                                             className="w-full border border-slate-200 rounded-xl p-3 outline-none text-sm font-semibold bg-slate-50 focus:border-purple-500 focus:ring-1 focus:ring-purple-500 transition-all"
