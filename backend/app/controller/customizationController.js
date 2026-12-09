@@ -271,9 +271,7 @@ export const respondToCustomizationQuotation = async (req, res) => {
             return handleResponse(res, 400, 'Quote revision is not available for this seller');
         }
         if (action === 'APPROVE') {
-            // Booked date/slot must still be free (another booking / customization may have paid).
-            const slotError = await slotConflictOf(request);
-            if (slotError) return handleResponse(res, 409, slotError);
+            // Date/slot is checked when the customization product is booked (same as a normal product).
             request.status = 'APPROVED';
             request.quotation.approvedAt = new Date();
             await request.save();

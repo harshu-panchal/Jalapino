@@ -809,7 +809,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     try {
                         const cr = await axiosInstance.get('/customizations/my', { params: { sellerId: selectedSeller._id } });
                         const crList = cr.data?.results || cr.data?.result || [];
-                        myCustomizationProducts = (Array.isArray(crList) ? crList : []).flatMap(r => r.customizationProducts || []);
+                        const todayStr = new Date().toLocaleDateString('en-CA');
+                        myCustomizationProducts = (Array.isArray(crList) ? crList : [])
+                            .filter(r => !(r.eventDate && String(r.eventDate).slice(0, 10) < todayStr && !r.paymentMode && !(Number(r.amountPaid) > 0)))
+                            .flatMap(r => r.customizationProducts || []);
                     } catch { /* not logged in / network */ }
                 }
                 setCustomizationProducts(myCustomizationProducts);
@@ -2879,7 +2882,15 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         const pricing = getProductPricing(product);
                                         const image = resolveProductImageUrl(product.mainImage || product.galleryImages?.[0]);
                                         return (
-                                            <div key={product._id} className={`rounded-2xl border-2 p-3 ${totalQuantity > 0 ? 'border-purple-500 bg-purple-50/40' : 'border-purple-100 bg-white'}`}>
+                                            <div
+                                                key={product._id}
+                                                onClick={(event) => {
+                                                    if (!event.target.closest('button, input, label, select, textarea, a')) {
+                                                        openProductGallery(product);
+                                                    }
+                                                }}
+                                                className={`rounded-2xl border-2 p-3 cursor-pointer ${totalQuantity > 0 ? 'border-purple-500 bg-purple-50/40' : 'border-purple-100 bg-white'}`}
+                                            >
                                             <div className="flex items-center gap-3">
                                                 <button type="button" onClick={() => openProductGallery(product)} className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                                                     {image ? <img src={image} alt={product.name} className="h-full w-full object-cover" /> : <span className="text-xs text-slate-400">No image</span>}
@@ -2891,6 +2902,15 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         <span>₹{pricing.baseUnitPrice.toLocaleString('en-IN')}</span>
                                                     </p>
                                                     <p className="text-[10px] font-semibold text-purple-700">Made for you by the seller</p>
+                                                    {(() => {
+                                                        const cap = getProductCapacityConfig(product, product.variants?.[0]);
+                                                        if (!cap || !selectedSeller?.capacityEnabled) return null;
+                                                        return (
+                                                            <p className="mt-0.5 text-[10px] font-bold text-purple-700">
+                                                                Capacity: Min = {cap.minimum}, Max = {cap.maximum > 0 ? cap.maximum : 'No limit'}
+                                                            </p>
+                                                        );
+                                                    })()}
                                                 </div>
                                                 {totalQuantity > 0 ? (
                                                     <div className="flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-1.5 py-1">

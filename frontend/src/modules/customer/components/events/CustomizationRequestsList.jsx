@@ -46,7 +46,10 @@ const CustomizationRequestsList = ({ sellerId = null, reloadKey = 0, onProducts 
             // Backend sends lists as "results" (single items as "result").
             const list = res.data?.results || res.data?.result;
             // Event completed -> request & its product are no longer shown here (booking stays in My Orders).
-            const safe = (Array.isArray(list) ? list : []).filter(r => !(r.status === 'COMPLETED' && !r.paymentMode));
+            // Booking date passed without payment -> request & its product are no longer shown here.
+            const todayStr = new Date().toLocaleDateString('en-CA');
+            const safe = (Array.isArray(list) ? list : []).filter(r => !(r.status === 'COMPLETED' && !r.paymentMode)
+                && !(r.eventDate && String(r.eventDate).slice(0, 10) < todayStr && !r.paymentMode && !(Number(r.amountPaid) > 0)));
             setItems(safe);
             if (typeof onProducts === 'function') onProducts(safe.flatMap(r => r.customizationProducts || []));
         } catch (e) { /* not logged in / network */ }
