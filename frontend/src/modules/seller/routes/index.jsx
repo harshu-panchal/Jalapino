@@ -54,6 +54,9 @@ const EventCalendar = React.lazy(() => import("../pages/event/EventCalendar"));
 const EventRequests = React.lazy(() => import("../pages/event/EventRequests"));
 const SellerChatInbox = React.lazy(() => import("../pages/event/SellerChatInbox"));
 const SellerCustomizations = React.lazy(() => import("../pages/event/SellerCustomizations"));
+// Offline Booking: same Plan My Event seller page + checkout as online booking, for walk-in customers.
+const OfflineBooking = React.lazy(() => import("../pages/event/OfflineBooking"));
+const EventCheckoutPage = React.lazy(() => import("../../customer/pages/events/EventCheckoutPage"));
 
 const navItems = [
   { label: "Dashboard", path: "/seller", icon: HiOutlineSquares2X2, end: true },
@@ -96,6 +99,7 @@ const navItems = [
 
 const eventNavItems = [
   { label: "Dashboard", path: "/seller", icon: HiOutlineSquares2X2, end: true },
+  { label: "Offline Booking", path: "/seller/offline-booking", icon: HiOutlineClipboardDocumentList },
   { label: "Go Live", path: "/seller/live", icon: HiOutlineVideoCamera },
   { label: "Event Requests", path: "/seller/event-requests", icon: HiOutlineClipboardDocumentList },
   { label: "Customer Images", path: "/seller/customer-images", icon: HiOutlineClipboardDocumentList },
@@ -256,6 +260,8 @@ const SellerRoutes = () => {
             <Route path="/packages" element={<EventPackages />} />
             <Route path="/reservations" element={<EventReservations />} />
             <Route path="/calendar" element={<EventCalendar />} />
+            <Route path="/offline-booking" element={<OfflineBooking />} />
+            <Route path="/offline-booking/checkout" element={<EventCheckoutPage />} />
           </>
         )}
 

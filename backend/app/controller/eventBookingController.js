@@ -308,7 +308,10 @@ export const SLOT_TAKEN_NOTE = 'Slot booked by another customer (payment done).'
 // paid by then, the unpaid booking is rejected automatically and a new booking is needed.
 export const PAYMENT_BUFFER_NOTE = 'Payment not done within the booking buffer time. Please book again.';
 export const closeBookingIfPastPaymentBuffer = async (booking, sellerDoc = null) => {
-    if (!booking || !['PENDING', 'PAYMENT_PENDING'].includes(booking.overallStatus)) return false;
+    // COD chosen but the cash is not yet saved by the seller (booking CONFIRMED, nothing paid)
+    // is treated as unpaid too.
+    const isUnpaidCod = booking?.overallStatus === 'CONFIRMED' && booking.paymentMode === 'COD';
+    if (!booking || !(['PENDING', 'PAYMENT_PENDING'].includes(booking.overallStatus) || isUnpaidCod)) return false;
     if (isEventBookingCalendarLocked(booking) || hasActivePaymentHold(booking) || !booking.eventDate) return false;
     const sellerId = (booking.services || []).map(s => s.seller?._id || s.seller).find(Boolean);
     const seller = sellerDoc || (sellerId ? await Seller.findById(sellerId).select('advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime shopTimingsEnabled shopOpeningTime shopClosingTime').lean() : null);
@@ -342,7 +345,10 @@ export const closeBookingIfPastPaymentBuffer = async (booking, sellerDoc = null)
 export const closeUnpaidBookingsPastBuffer = async () => {
     try {
         const unpaid = await EventBooking.find({
-            overallStatus: { $in: ['PENDING', 'PAYMENT_PENDING'] },
+            $or: [
+                { overallStatus: { $in: ['PENDING', 'PAYMENT_PENDING'] } },
+                { overallStatus: 'CONFIRMED', paymentMode: 'COD' },
+            ],
             eventDate: { $exists: true },
         });
         let closed = 0;

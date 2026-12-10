@@ -130,6 +130,11 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const currentState = embeddedState || routerState || {};
     const { eventData, preferences, selectedCategories, selectedSeller } = currentState;
     const { user } = useAuth();
+    // Seller panel "Offline Booking": the same page, opened by the seller for a walk-in customer.
+    // (Only when the seller panel passes offlineMode; online booking never sets it.)
+    const isOfflineBooking = Boolean(currentState.offlineMode);
+    // Walk-in customer details are entered above (Plan My Event offline header).
+    const offlineCustomer = currentState.offlineCustomer || {};
 
     // Derived from selected categories (category toggles from admin)
     const relevantCats = selectedCategories && selectedCategories.length > 0 ? selectedCategories : [];
@@ -524,6 +529,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         }
         setLocalEventInfo(prev => ({ ...prev, [field]: val }));
         setLocalSavedInfo(false);
+        if (isOfflineBooking) return; // offline: details are for the walk-in customer, not the logged-in profile
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(async () => {
             try {
@@ -549,7 +555,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
 
     // Load customer profile into eventInfo if not already populated
     useEffect(() => {
-        if (!currentState.eventInfo) {
+        if (!currentState.eventInfo && !isOfflineBooking) {
             customerApi.getProfile()
                 .then(res => {
                     const p = res?.data?.result || {};
@@ -576,7 +582,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     // Plan My Event wishlist (separate from retail) - ids of saved products, from DB.
     const [eventWishIds, setEventWishIds] = useState(() => new Set());
     useEffect(() => {
-        if (!getStoredAuthToken('auth_customer')) return;
+        if (!getStoredAuthToken('auth_customer') || isOfflineBooking) return;
         axiosInstance.get('/wishlist/events', { params: { idsOnly: 'true' } })
             .then((res) => setEventWishIds(new Set((res.data?.result?.products || []).map(String))))
             .catch(() => {});
@@ -599,7 +605,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const [selectedProducts, setSelectedProducts] = useState([]);
     const [imagePreview, setImagePreview] = useState(null);
     const [zoomLevel, setZoomLevel] = useState(1);
-    const selectedProductsStorageKey = `jalapino_plan_event_products_${selectedSeller?._id || 'seller'}`;
+    const selectedProductsStorageKey = `${isOfflineBooking ? 'jalapino_offline_event_products_' : 'jalapino_plan_event_products_'}${selectedSeller?._id || 'seller'}`;
 
     useEffect(() => { selectedProductsRef.current = selectedProducts; }, [selectedProducts]);
     useEffect(() => { if (!imagePreview) stopQtyHold(); }, [imagePreview]);
@@ -769,6 +775,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const [customBudget, setCustomBudget] = useState('');
     const [productPage, setProductPage] = useState(1);
     const PRODUCTS_PER_PAGE = 10;
+    // Seller's products: subcategory filter + search (on the products loaded from DB).
+    const [productSubFilter, setProductSubFilter] = useState('all');
+    const [productSearch, setProductSearch] = useState('');
+    const [productSubOpen, setProductSubOpen] = useState(false);
 
     // Customization options enabled by admin for this seller, read fresh from DB
     // (so a toggle change in admin shows up without searching again).
@@ -800,12 +810,16 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     productParams.set('lng', eventData.lng);
                 }
                 if (eventData?.location) productParams.set('location', eventData.location);
+                // Offline booking: the seller's own shop address (zone-wise products of this seller).
+                else if (isOfflineBooking && selectedSeller?.address) productParams.set('location', selectedSeller.address);
                 const response = await axiosInstance.get(`/products?${productParams.toString()}`);
                 const responseData = response.data?.result || response.data?.results || response.data?.data || [];
                 const sellerProducts = Array.isArray(responseData) ? responseData : (responseData.items || []);
                 setProducts(sellerProducts);
+                setProductSubFilter('all');
+                setProductSearch('');
                 let myCustomizationProducts = [];
-                if (user?._id) {
+                if (user?._id && !isOfflineBooking) {
                     try {
                         const cr = await axiosInstance.get('/customizations/my', { params: { sellerId: selectedSeller._id } });
                         const crList = cr.data?.results || cr.data?.result || [];
@@ -877,7 +891,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         let currentSocket = null;
         let currentRoom = null;
 
-        if (token && user?._id) {
+        if (token && user?._id && !isOfflineBooking) {
             currentRoom = `seller_chat_${selectedSeller._id}_${user._id}`;
             const socket = getOrderSocket(token);
             if (socket) {
@@ -928,7 +942,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             }
         };
 
-        if (user?._id) {
+        if (user?._id && !isOfflineBooking) {
             fetchChatHistory();
         }
 
@@ -1433,6 +1447,20 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             toast.error('Please wait for the reference image upload to finish.');
             return;
         }
+        // Offline booking: the walk-in customer's name & mobile are required.
+        if (isOfflineBooking) {
+            const customerEl = document.getElementById('offline-customer-section');
+            if (!String(offlineCustomer.name || '').trim()) {
+                toast.error('Please enter Customer Name.');
+                if (customerEl) customerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+            if (!/^\d{10}$/.test(String(offlineCustomer.mobile || '').trim())) {
+                toast.error('Please enter a valid 10-digit Customer Mobile No.');
+                if (customerEl) customerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+        }
         // 1. Mandatory check: At least one product or service must be selected
         const selectedProductItems = (selectedProducts || []).filter(p => !p.tickets || p.tickets.length === 0);
         const totalItemsCount = selectedProductItems.reduce((acc, p) => acc + (Number(p.quantity) || 0), 0);
@@ -1670,6 +1698,17 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             selectedShop: activeSelectedShop || selectedShop,
             selectedProducts: selectedProducts.filter(p => !p.tickets || p.tickets.length === 0),
         };
+        // Offline booking: same checkout page inside the seller panel (kept apart from the customer checkout).
+        if (isOfflineBooking) {
+            const offlineCheckoutState = { ...checkoutState, offlineMode: true, offlineCustomer: { name: String(offlineCustomer.name || '').trim(), mobile: String(offlineCustomer.mobile || '').trim(), address: String(offlineCustomer.address || '').trim() } };
+            try {
+                sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(offlineCheckoutState));
+            } catch (error) {
+                console.warn('Could not preserve offline checkout details:', error);
+            }
+            navigate('/seller/offline-booking/checkout', { state: offlineCheckoutState });
+            return;
+        }
         try {
             sessionStorage.setItem('jalapino_plan_event_checkout', JSON.stringify(checkoutState));
         } catch (error) {
@@ -1698,10 +1737,19 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             return total + (pr.baseUnitPrice * qty) + pr.totalAddOnExtra;
         }, 0);
 
+    // Subcategories of this seller's products (DB) + products after filter / search (any case).
+    const productSubcategories = [...new Map(products
+        .filter(p => p?.subcategoryId?._id && p?.subcategoryId?.name)
+        .map(p => [String(p.subcategoryId._id), p.subcategoryId.name])).entries()];
+    const activeSubFilter = productSubcategories.some(([id]) => id === productSubFilter) ? productSubFilter : 'all';
+    const productSearchText = productSearch.trim().toLowerCase();
+    const filteredProducts = products.filter(p => (activeSubFilter === 'all' || String(p?.subcategoryId?._id || p?.subcategoryId || '') === activeSubFilter)
+        && (!productSearchText || [p?.name, p?.brand, p?.subcategoryId?.name, p?.categoryId?.name].some(v => String(v || '').toLowerCase().includes(productSearchText))));
+
     const content = (
         <div className="max-w-5xl mx-auto px-4 pt-4 pb-24">
-            {/* Header Strip with Back Action */}
-            <div className="flex items-center gap-3 mb-6 bg-gradient-to-r from-purple-50 via-pink-50 to-amber-50 p-4 rounded-2xl border border-white ring-1 ring-purple-100 shadow-[0_6px_0_0_rgba(196,181,253,0.45),0_10px_24px_-8px_rgba(147,51,234,0.25)]">
+            {/* Header Strip with Back Action (offline booking shows its own header above) */}
+            <div className={`${isOfflineBooking ? 'hidden' : 'flex'} items-center gap-3 mb-6 bg-gradient-to-r from-purple-50 via-pink-50 to-amber-50 p-4 rounded-2xl border border-white ring-1 ring-purple-100 shadow-[0_6px_0_0_rgba(196,181,253,0.45),0_10px_24px_-8px_rgba(147,51,234,0.25)]`}>
                 <button onClick={handleBackClick} className="p-2 rounded-full bg-white text-purple-700 shadow-[0_3px_0_0_rgba(196,181,253,0.7),0_4px_10px_-2px_rgba(147,51,234,0.25)] hover:bg-purple-50 active:translate-y-0.5 active:shadow-[0_1px_0_0_rgba(196,181,253,0.7)] transition-all">
                     <ArrowBackIcon />
                 </button>
@@ -1712,6 +1760,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             </div>
 
             {/* Colorful Poster Description Banner */}
+            {!isOfflineBooking && (
             <div className="relative overflow-hidden rounded-3xl p-5 sm:p-8 mb-6 text-white shadow-lg bg-gradient-to-r from-pink-500 via-purple-600 to-indigo-700">
                 <div className="absolute inset-0 bg-black/10 backdrop-blur-[1px]" />
                 <div className="relative z-10">
@@ -1775,6 +1824,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     </div>
                 </div>
             </div>
+            )}
 
             {/* Main Layout Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -2274,6 +2324,67 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                             Select Products & Services
                         </h3>
 
+                        {/* Subcategories of this seller (DB) + product search */}
+                        {!isLoadingProducts && products.length > 0 && (
+                            <div className="flex flex-col gap-3 -mt-2 sm:flex-row">
+                                {productSubcategories.length > 0 && (
+                                    <div className="relative sm:w-64 sm:shrink-0">
+                                        <button
+                                            type="button"
+                                            aria-haspopup="listbox"
+                                            aria-expanded={productSubOpen}
+                                            onClick={() => setProductSubOpen(open => !open)}
+                                            className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-slate-50 py-2.5 pl-3 pr-3 text-left text-sm font-semibold text-slate-700 outline-none transition-all ${productSubOpen ? 'border-purple-400 bg-white ring-2 ring-purple-100' : 'border-slate-200'}`}
+                                        >
+                                            <span className="truncate">{activeSubFilter === 'all' ? 'All Subcategories' : (productSubcategories.find(([id]) => id === activeSubFilter)?.[1] || 'All Subcategories')}</span>
+                                            <span className={`shrink-0 text-xs text-slate-500 transition-transform ${productSubOpen ? 'rotate-180' : ''}`}>▾</span>
+                                        </button>
+                                        {productSubOpen && (
+                                            <>
+                                                {/* Click outside closes the list */}
+                                                <div className="fixed inset-0 z-30" onClick={() => setProductSubOpen(false)} />
+                                                <ul role="listbox" className="absolute left-0 right-0 top-full z-40 mt-1 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg" data-lenis-prevent>
+                                                    {[['all', 'All Subcategories'], ...productSubcategories].map(([id, name]) => (
+                                                        <li key={id}>
+                                                            <button
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={activeSubFilter === id}
+                                                                onClick={() => { setProductSubFilter(id); setProductPage(1); setProductSubOpen(false); }}
+                                                                className={`block w-full px-3 py-2 text-left text-sm break-words transition-colors ${activeSubFilter === id ? 'bg-purple-50 font-bold text-purple-700' : 'text-slate-700 hover:bg-slate-50'}`}
+                                                            >
+                                                                {name}
+                                                            </button>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
+                                <div className="relative flex-1">
+                                    <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                    <input
+                                        type="text"
+                                        value={productSearch}
+                                        onChange={(e) => { setProductSearch(e.target.value); setProductPage(1); }}
+                                        placeholder={`Search products in ${selectedSeller?.shopName || selectedSeller?.name || 'this shop'}...`}
+                                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-9 text-sm text-slate-700 outline-none transition-all placeholder:text-slate-400 focus:border-purple-400 focus:bg-white focus:ring-2 focus:ring-purple-100"
+                                    />
+                                    {productSearch && (
+                                        <button
+                                            type="button"
+                                            aria-label="Clear search"
+                                            onClick={() => { setProductSearch(''); setProductPage(1); }}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                                        >
+                                            ✕
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
                         {isLoadingProducts ? (
                             <div className="flex flex-col items-center justify-center py-12">
                                 <CircularProgress sx={{ color: '#8b5cf6' }} />
@@ -2286,8 +2397,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                             </div>
                         ) : (
                             <>
+                                {filteredProducts.length === 0 && (
+                                    <div className="text-center py-8 bg-slate-50 rounded-2xl">
+                                        <p className="text-slate-500 text-xs">No products match your search.</p>
+                                    </div>
+                                )}
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    {products.slice((productPage - 1) * PRODUCTS_PER_PAGE, productPage * PRODUCTS_PER_PAGE).map(product => {
+                                    {filteredProducts.slice((productPage - 1) * PRODUCTS_PER_PAGE, productPage * PRODUCTS_PER_PAGE).map(product => {
                                         const matchingSelected = selectedProducts.filter(p => p._id === product._id);
                                         const isSelected = matchingSelected.length > 0;
                                         const totalQuantity = matchingSelected.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
@@ -2334,7 +2450,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/2321/2321801.png' }}
                                                         />
                                                     </button>
-                                                    {/* Save to Plan My Event wishlist */}
+                                                    {/* Save to Plan My Event wishlist (customer only, not in offline booking) */}
+                                                    {!isOfflineBooking && (
                                                     <button
                                                         type="button"
                                                         onClick={(e) => { e.stopPropagation(); toggleEventWish(product); }}
@@ -2346,6 +2463,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             className={eventWishIds.has(String(product._id)) ? 'text-rose-500 fill-rose-500' : 'text-slate-500'}
                                                         />
                                                     </button>
+                                                    )}
                                                     </div>
                                                     <div className="min-w-0 flex-1">
                                                         <h4 className="font-bold text-sm text-slate-800 truncate">
@@ -2595,10 +2713,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 </div>
 
                                 {/* Dynamic Pagination for Products: 10 items per page */}
-                                {products.length > PRODUCTS_PER_PAGE && (
+                                {filteredProducts.length > PRODUCTS_PER_PAGE && (
                                     <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
                                         <p className="text-xs font-semibold text-slate-500">
-                                            Showing <span className="font-bold text-slate-800">{(productPage - 1) * PRODUCTS_PER_PAGE + 1}</span> to <span className="font-bold text-slate-800">{Math.min(productPage * PRODUCTS_PER_PAGE, products.length)}</span> of <span className="font-bold text-slate-800">{products.length}</span> products
+                                            Showing <span className="font-bold text-slate-800">{(productPage - 1) * PRODUCTS_PER_PAGE + 1}</span> to <span className="font-bold text-slate-800">{Math.min(productPage * PRODUCTS_PER_PAGE, filteredProducts.length)}</span> of <span className="font-bold text-slate-800">{filteredProducts.length}</span> products
                                         </p>
                                         <div className="flex items-center gap-1.5">
                                             <button
@@ -2609,7 +2727,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                             >
                                                 ‹ Prev
                                             </button>
-                                            {Array.from({ length: Math.ceil(products.length / PRODUCTS_PER_PAGE) }, (_, i) => i + 1).map(pNum => (
+                                            {Array.from({ length: Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE) }, (_, i) => i + 1).map(pNum => (
                                                 <button
                                                     key={pNum}
                                                     type="button"
@@ -2624,8 +2742,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                             ))}
                                             <button
                                                 type="button"
-                                                disabled={productPage === Math.ceil(products.length / PRODUCTS_PER_PAGE)}
-                                                onClick={() => setProductPage(prev => Math.min(Math.ceil(products.length / PRODUCTS_PER_PAGE), prev + 1))}
+                                                disabled={productPage === Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE)}
+                                                onClick={() => setProductPage(prev => Math.min(Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE), prev + 1))}
                                                 className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-sm"
                                             >
                                                 Next ›
@@ -2638,7 +2756,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     </div>
 
                     {/* Customization Options form depending on Seller config */}
-                    {sellerCfg?.customizationEngineEnabled && (sellerCfg?.quoteThemeSelection || sellerCfg?.quoteBudgetSelection || sellerCfg?.quoteColorCombination || sellerCfg?.quoteReferencePhotoUpload || sellerCfg?.quoteCustomerNotes) && (
+                    {!isOfflineBooking && sellerCfg?.customizationEngineEnabled && (sellerCfg?.quoteThemeSelection || sellerCfg?.quoteBudgetSelection || sellerCfg?.quoteColorCombination || sellerCfg?.quoteReferencePhotoUpload || sellerCfg?.quoteCustomerNotes) && (
                         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
                             <div className="flex items-center justify-between gap-4 mb-4">
                                 <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
@@ -2965,7 +3083,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                         </div>
                     )}
                     {/* Live Chat with Seller (Socket.io) */}
-                    {sellerCfg?.customizationEngineEnabled && sellerCfg?.quoteCustomerNotes && (
+                    {!isOfflineBooking && sellerCfg?.customizationEngineEnabled && sellerCfg?.quoteCustomerNotes && (
                         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm flex flex-col h-[380px] overflow-hidden">
                             <div className="bg-slate-50 px-5 py-3 border-b border-slate-150 flex items-center justify-between">
                                 <div className="flex items-center gap-2">
@@ -3092,6 +3210,17 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                         <div className="rounded-2xl border border-purple-100 bg-purple-50/50 p-5">
                             <h3 className="text-xl font-bold text-slate-800">Plan Summary</h3>
                             <div className="mt-3 space-y-2 text-sm">
+                                {/* Offline booking: walk-in customer details, only the ones the seller filled. */}
+                                {isOfflineBooking && [
+                                    ['Customer Name', offlineCustomer.name],
+                                    ['Customer Mobile No', offlineCustomer.mobile],
+                                    ['Customer Address', offlineCustomer.address],
+                                ].filter(([, value]) => String(value || '').trim()).map(([label, value]) => (
+                                    <div key={label} className="flex justify-between gap-4 text-slate-600">
+                                        <span className="shrink-0">{label}</span>
+                                        <span className="min-w-0 break-words text-right font-semibold">{String(value).trim()}</span>
+                                    </div>
+                                ))}
                                 {/* Only details the customer actually filled are shown. */}
                                 {(() => {
                                     const typeName = allEventTypes?.find(t => (t.value || t._id) === activeEventType)?.name || activeEventType || eventData?.eventType || '';

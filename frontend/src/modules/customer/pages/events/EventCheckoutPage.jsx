@@ -54,9 +54,9 @@ const getProductPricing = (product) => {
     return { originalPrice, unitPrice: baseUnitPrice + totalAddOnExtra, baseUnitPrice, hasSalePrice, fixedExtra, selectedClickBoxExtra, totalAddOnExtra };
 };
 
-const readSavedCheckoutState = () => {
+const readSavedCheckoutState = (key = CHECKOUT_STATE_KEY) => {
     try {
-        return JSON.parse(sessionStorage.getItem(CHECKOUT_STATE_KEY) || 'null');
+        return JSON.parse(sessionStorage.getItem(key) || 'null');
     } catch {
         return null;
     }
@@ -94,8 +94,12 @@ const getEventDetailRows = (info = {}) => {
 };
 
 const EventCheckoutPage = () => {
-    const { state: routeState } = useLocation();
-    const state = routeState || readSavedCheckoutState();
+    const { state: routeState, pathname } = useLocation();
+    // Seller panel "Offline Booking" opens this same checkout at /seller/offline-booking/checkout.
+    const isOfflineBooking = String(pathname || '').startsWith('/seller/');
+    const backPath = isOfflineBooking ? '/seller/offline-booking' : '/plan-my-event';
+    const state = routeState || readSavedCheckoutState(isOfflineBooking ? 'jalapino_offline_event_checkout' : CHECKOUT_STATE_KEY);
+    const offlineCustomer = isOfflineBooking ? (state?.offlineCustomer || {}) : null;
     const navigate = useNavigate();
     const { settings } = useSettings();
     const { user, isAuthenticated } = useAuth();
@@ -109,9 +113,9 @@ const EventCheckoutPage = () => {
 
     useEffect(() => {
         if (!eventData || !selectedCategories || !selectedSeller) {
-            navigate('/plan-my-event');
+            navigate(backPath);
         }
-    }, [eventData, selectedCategories, selectedSeller, navigate]);
+    }, [eventData, selectedCategories, selectedSeller, navigate, backPath]);
 
     const [isSending, setIsSending] = useState(false);
     // Selected product whose Cancellation & Refund details are open (line index).
@@ -119,10 +123,11 @@ const EventCheckoutPage = () => {
     const [, setCustomerProfile] = useState(null);
 
     useEffect(() => {
+        if (isOfflineBooking) return; // offline: the customer is the walk-in customer entered by the seller
         customerApi.getProfile()
             .then(res => setCustomerProfile(res?.data?.result || {}))
             .catch(console.error);
-    }, []);
+    }, [isOfflineBooking]);
 
     // Calculate existing package/budget amount plus the selected catalog items.
     const baseAmount = selectedPackage
@@ -195,17 +200,38 @@ const EventCheckoutPage = () => {
     return (
         <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
             <div className="sticky top-0 left-0 right-0 h-16 bg-white z-50 flex items-center px-4 shadow-sm shrink-0">
-                    <button onClick={() => navigate('/plan-my-event')} className="p-2 -ml-2 rounded-full hover:bg-slate-100 transition-colors">
+                    <button onClick={() => navigate(backPath)} className="p-2 -ml-2 rounded-full hover:bg-slate-100 transition-colors">
                     <ArrowBackIcon />
                 </button>
                 <div className="ml-2">
                     <h1 className="text-lg font-bold text-slate-800 leading-tight">Event Checkout</h1>
-                    <p className="text-[10px] text-slate-500 font-medium">Secure your booking</p>
+                    <p className="text-[10px] text-slate-500 font-medium">{isOfflineBooking ? 'Offline Booking' : 'Secure your booking'}</p>
                 </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto pb-32">
+            <div className={`flex-1 overflow-y-auto ${isOfflineBooking ? 'pb-8' : 'pb-32'}`}>
                 <div className="max-w-xl mx-auto p-4 space-y-6">
+
+                    {/* Offline booking: walk-in customer entered by the seller */}
+                    {isOfflineBooking && (
+                        <div className="bg-white p-5 rounded-2xl shadow-sm border border-purple-100">
+                            <h2 className="font-bold text-lg text-slate-800 mb-4 border-b pb-2 flex items-center gap-2">
+                                <span>👤</span> Customer Details
+                            </h2>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                {[
+                                    ['Customer Name', offlineCustomer?.name],
+                                    ['Customer Mobile No', offlineCustomer?.mobile],
+                                    ['Customer Address', offlineCustomer?.address],
+                                ].filter(([, value]) => String(value || '').trim()).map(([label, value]) => (
+                                    <div key={label} className="min-w-0">
+                                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">{label}</span>
+                                        <span className="font-semibold text-slate-800 break-words">{value}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
                     {/* Customer Event Details Card */}
                     {(() => {
@@ -478,7 +504,8 @@ const EventCheckoutPage = () => {
                 </div>
             </div>
 
-            {/* Bottom Action Bar */}
+            {/* Bottom Action Bar (offline booking stops at this checkout view for now) */}
+            {!isOfflineBooking && (
             <div className="fixed bottom-0 left-0 right-0 p-4 bg-white border-t border-slate-100 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
                 <div className="max-w-xl mx-auto">
                     <button
@@ -490,6 +517,7 @@ const EventCheckoutPage = () => {
                     </button>
                 </div>
             </div>
+            )}
         </div>
     );
 };

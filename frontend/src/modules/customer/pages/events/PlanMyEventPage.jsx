@@ -389,22 +389,36 @@ const readSavedPlanMyEventView = () => {
     }
 };
 
-const PlanMyEventPage = () => {
+// offlineSeller: seller panel "Offline Booking" opens this same page for its own shop
+// (walk-in customer). Online booking never passes it, so nothing changes there.
+const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
     const navigate = useNavigate();
     const { user: authUser, isAuthenticated } = useAuth();
-    const { currentLocation, availableModules } = useAppLocation();
+    const isOfflineBooking = Boolean(offlineSeller?._id);
+    // Seller panel (offline booking) has no customer LocationProvider: the shop location is used instead.
+    const appLocationContext = (() => { try { return useAppLocation(); } catch { return {}; } })();
+    const { currentLocation: appLocation, availableModules } = appLocationContext;
+    // Offline booking: the seller's own shop location (DB) instead of the customer header location.
+    const offlineLocation = React.useMemo(() => {
+        if (!isOfflineBooking) return null;
+        const [lng, lat] = Array.isArray(offlineSeller.location?.coordinates) ? offlineSeller.location.coordinates : [];
+        return { name: offlineSeller.address || '', city: offlineSeller.city || '', latitude: lat, longitude: lng };
+    }, [isOfflineBooking, offlineSeller?.address, offlineSeller?.city, offlineSeller?.location?.coordinates?.[0], offlineSeller?.location?.coordinates?.[1]]);
+    const currentLocation = isOfflineBooking ? offlineLocation : appLocation;
+    // Offline booking: walk-in customer details (entered by the seller).
+    const [offlineCustomer, setOfflineCustomer] = useState({ name: '', mobile: '', address: '' });
 
     // Location changed to a city where Plan My Event is OFF (admin City Management) ->
     // open the Retail home (retail design), same as the header that then shows only Retail.
     useEffect(() => {
-        if (!availableModules?.loaded || availableModules.planMyEventEnabled) return;
+        if (isOfflineBooking || !availableModules?.loaded || availableModules.planMyEventEnabled) return;
         toast.info(`Plan My Event is not available in ${currentLocation?.city || currentLocation?.name || 'this city'}.`, { id: 'pme-not-in-city' });
         navigate('/', { replace: true });
     }, [availableModules?.loaded, availableModules?.planMyEventEnabled, currentLocation?.city, currentLocation?.name, navigate]);
-    const [savedView] = useState(readSavedPlanMyEventView);
+    const [savedView] = useState(() => (isOfflineBooking ? null : readSavedPlanMyEventView()));
 
     useEffect(() => () => {
-        if (!window.location.pathname.startsWith('/plan-my-event')) {
+        if (!isOfflineBooking && !window.location.pathname.startsWith('/plan-my-event')) {
             sessionStorage.removeItem(PLAN_MY_EVENT_VIEW_KEY);
         }
     }, []);
@@ -525,6 +539,7 @@ const PlanMyEventPage = () => {
         handleEventInfoChange,
         openProductId: pendingOpenProductId,
         clearOpenProductId: () => setPendingOpenProductId(null),
+        ...(isOfflineBooking ? { offlineMode: true, offlineCustomer } : {}),
         savingInfo,
         savedInfo,
         eventData: {
@@ -540,7 +555,7 @@ const PlanMyEventPage = () => {
             eventInfo: eventInfo,
         },
         preferences: {}
-    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId]);
+    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId, isOfflineBooking, offlineCustomer]);
 
     /* — banners — */
     const [banners, setBanners] = useState([]);
@@ -651,6 +666,7 @@ const PlanMyEventPage = () => {
     function handleEventInfoChange(field, value) {
         setEventInfo(prev => ({ ...prev, [field]: value }));
         setSavedInfo(false);
+        if (isOfflineBooking) return; // offline: walk-in customer's details, not the logged-in profile
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(async () => {
             try {
@@ -776,6 +792,7 @@ const PlanMyEventPage = () => {
     };
     useEffect(() => {
         const marker = `${detailsStoreKey}|${detailsKey}`;
+        if (isOfflineBooking) return; // offline: every booking starts empty (not the previous customer's details)
         if (loadedDetailsRef.current === marker) return;
         const isFirstLoad = loadedDetailsRef.current === null;
         loadedDetailsRef.current = marker;
@@ -803,7 +820,7 @@ const PlanMyEventPage = () => {
         setFilterRemarks(next.filterRemarks);
     }, [detailsKey, detailsStoreKey]);
     useEffect(() => {
-        if (loadedDetailsRef.current !== `${detailsStoreKey}|${detailsKey}`) return;
+        if (isOfflineBooking || loadedDetailsRef.current !== `${detailsStoreKey}|${detailsKey}`) return;
         // Right after switching, the first run still has the previous category/seller's
         // values on screen - never save those under the new key.
         const pending = pendingDetailsRef.current;
@@ -821,6 +838,7 @@ const PlanMyEventPage = () => {
     }, [detailsKey, detailsStoreKey, eventInfo, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks]);
 
     useEffect(() => {
+        if (isOfflineBooking) return;
         if (!activeCategory && !selectedSellerDetail) {
             sessionStorage.removeItem(PLAN_MY_EVENT_VIEW_KEY);
             return;
@@ -886,6 +904,13 @@ const PlanMyEventPage = () => {
         window.addEventListener('plan-my-event:open-seller', handler);
         return () => window.removeEventListener('plan-my-event:open-seller', handler);
     }, [openSellerFromSearch]);
+
+    // Offline booking: open the seller's own shop (same as opening a seller from the search).
+    useEffect(() => {
+        if (!isOfflineBooking || loadingCats) return;
+        openSellerFromSearch(offlineSeller);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOfflineBooking, loadingCats, offlineSeller?._id, openSellerFromSearch]);
 
     useEffect(() => {
         const pending = routerLocation.state?.openSeller;
@@ -1011,9 +1036,10 @@ const PlanMyEventPage = () => {
 
     /* ════════════════════ RENDER ════════════════════ */
     return (
-        <div className="h-[100dvh] bg-slate-50 flex flex-col font-sans overflow-hidden">
+        <div className={isOfflineBooking ? 'bg-slate-50 flex flex-col font-sans' : 'h-[100dvh] bg-slate-50 flex flex-col font-sans overflow-hidden'}>
             {/* Mobile only: when a seller is open, hide the top header (like the
                 ticket booking page). Web (lg+) stays exactly as before. */}
+            {!isOfflineBooking && (
             <div className={selectedSellerDetail ? 'hidden lg:contents' : 'contents'}>
                 <MainLocationHeader
                     hideSearchBar={false}
@@ -1024,10 +1050,11 @@ const PlanMyEventPage = () => {
                     }}
                 />
             </div>
-            <div className={`flex flex-col flex-1 min-h-0 w-full overflow-hidden transition-[padding] duration-200 ease-out ${selectedSellerDetail ? 'max-lg:[--header-height:0px] max-lg:[--header-shrink-offset:0px]' : ''}`} style={{ paddingTop: 'calc(var(--header-height, 140px) + 16px - var(--header-shrink-offset, 0px))' }}>
+            )}
+            <div className={`flex flex-col flex-1 min-h-0 w-full overflow-hidden transition-[padding] duration-200 ease-out ${selectedSellerDetail ? 'max-lg:[--header-height:0px] max-lg:[--header-shrink-offset:0px]' : ''}`} style={isOfflineBooking ? undefined : { paddingTop: 'calc(var(--header-height, 140px) + 16px - var(--header-shrink-offset, 0px))' }}>
                 <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden w-full">
                     {/* ══════════════ LEFT SIDEBAR ══════════════ */}
-                    <div className={`w-full lg:w-72 xl:w-80 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 ${selectedSellerDetail ? 'hidden lg:flex' : 'flex'} flex-col shrink-0 shadow-sm z-10 lg:max-h-full`}>
+                    <div className={`w-full lg:w-72 xl:w-80 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 ${isOfflineBooking ? 'hidden' : selectedSellerDetail ? 'hidden lg:flex' : 'flex'} flex-col shrink-0 shadow-sm z-10 lg:max-h-full`}>
                         {/* Category Search */}
                         {!activeCategory && (
                             <div className="p-3 border-b border-slate-100">
@@ -1103,7 +1130,7 @@ const PlanMyEventPage = () => {
                         <div id="main-scroll-container" className="flex-1 overflow-y-auto overscroll-contain bg-slate-50" style={{ WebkitOverflowScrolling: 'touch' }}>
 
                             {/* ─── BANNER (optional) ─── */}
-                            {banners.length > 0 && !selectedSellerDetail && !activeCategory && (
+                            {!isOfflineBooking && banners.length > 0 && !selectedSellerDetail && !activeCategory && (
                                 <div className="px-5 pt-4 pb-2 shrink-0 bg-slate-50">
                                     <div className="w-full aspect-[1448/350] rounded-2xl overflow-hidden relative shadow-sm">
                                         <div
@@ -1136,7 +1163,7 @@ const PlanMyEventPage = () => {
                             )}
 
                             {/* ─── FEATURE CARDS: Subscribe & Live (Shown ONLY on main Plan My Event home page) ─── */}
-                            {!activeCategory && !selectedSellerDetail && (
+                            {!isOfflineBooking && !activeCategory && !selectedSellerDetail && (
                                 <div className="px-5 pt-2 pb-4 shrink-0 bg-slate-50">
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         {/* Blue Card: Live */}
@@ -1214,10 +1241,81 @@ const PlanMyEventPage = () => {
                                 </div>
                             )}
 
+                            {/* ─── OFFLINE BOOKING (seller panel): back, seller details (DB), walk-in customer ─── */}
+                            {isOfflineBooking && (
+                                <div className="max-w-5xl mx-auto w-full px-4 pt-4 space-y-4">
+                                    <div className="flex items-center gap-3 bg-gradient-to-r from-purple-50 via-pink-50 to-amber-50 p-4 rounded-2xl border border-white ring-1 ring-purple-100 shadow-[0_6px_0_0_rgba(196,181,253,0.45),0_10px_24px_-8px_rgba(147,51,234,0.25)]">
+                                        <button type="button" onClick={() => (onOfflineBack ? onOfflineBack() : navigate(-1))} className="p-2 rounded-full bg-white text-purple-700 shadow-[0_3px_0_0_rgba(196,181,253,0.7),0_4px_10px_-2px_rgba(147,51,234,0.25)] hover:bg-purple-50 active:translate-y-0.5 active:shadow-[0_1px_0_0_rgba(196,181,253,0.7)] transition-all">
+                                            <span className="text-lg leading-none">←</span>
+                                        </button>
+                                        <div>
+                                            <h1 className="text-lg font-bold text-purple-900 leading-tight">Back to Dashboard</h1>
+                                            <p className="text-[10px] text-purple-700/80 font-medium">Offline Booking · Select items & options for your customer</p>
+                                        </div>
+                                    </div>
+                                    <div className="relative overflow-hidden rounded-3xl p-5 sm:p-8 text-white shadow-lg bg-gradient-to-r from-pink-500 via-purple-600 to-indigo-700">
+                                        <div className="absolute inset-0 bg-black/10 backdrop-blur-[1px]" />
+                                        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            {[
+                                                ['Seller Name', offlineSeller?.name],
+                                                ['Company Name', offlineSeller?.shopName],
+                                                ['Mobile No', offlineSeller?.phone],
+                                                ['Address', offlineSeller?.address],
+                                            ].map(([label, value]) => (
+                                                <div key={label} className="min-w-0">
+                                                    <p className="text-[10px] font-black uppercase tracking-widest text-amber-300">{label}</p>
+                                                    <p className="mt-0.5 text-sm sm:text-base font-bold break-words">{value || '-'}</p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div id="offline-customer-section" className="bg-white rounded-3xl border border-purple-100 shadow-sm p-5">
+                                        <h3 className="text-xs font-black text-purple-700 uppercase tracking-wider mb-3">👤 Customer Details</h3>
+                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                            <div className="flex flex-col gap-1">
+                                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Customer Name *</label>
+                                                <input
+                                                    type="text"
+                                                    value={offlineCustomer.name}
+                                                    onChange={(e) => setOfflineCustomer(prev => ({ ...prev, name: e.target.value }))}
+                                                    placeholder="Customer full name"
+                                                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-purple-400 focus:bg-white focus:ring-2 focus:ring-purple-100"
+                                                />
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Customer Mobile No *</label>
+                                                <input
+                                                    type="tel"
+                                                    inputMode="numeric"
+                                                    maxLength={10}
+                                                    value={offlineCustomer.mobile}
+                                                    onChange={(e) => setOfflineCustomer(prev => ({ ...prev, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                                                    placeholder="10-digit mobile number"
+                                                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-purple-400 focus:bg-white focus:ring-2 focus:ring-purple-100"
+                                                />
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Customer Address</label>
+                                                <input
+                                                    type="text"
+                                                    value={offlineCustomer.address}
+                                                    onChange={(e) => setOfflineCustomer(prev => ({ ...prev, address: e.target.value }))}
+                                                    placeholder="Customer address"
+                                                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-purple-400 focus:bg-white focus:ring-2 focus:ring-purple-100"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
                             {/* ─── FILTERS: Event Type + Date + Time ─── */}
                             {(activeCategory && activeCategory.showDateFilters !== false && showAnyDateFilter) && (
-                                <div className="bg-amber-50 border-b border-amber-200 px-5 py-3 shrink-0">
-                                    <div className="flex flex-wrap gap-3 items-end max-w-4xl">
+                                <div className={isOfflineBooking ? 'max-w-5xl mx-auto w-full px-4 pt-4 shrink-0' : 'bg-amber-50 border-b border-amber-200 px-5 py-3 shrink-0'}>
+                                    <div className={isOfflineBooking
+                                        // Offline booking (seller panel): same card width as the boxes above; full-width fields on mobile.
+                                        ? 'flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:items-end bg-amber-50 border border-amber-200 rounded-3xl p-4 max-sm:[&>*]:w-full max-sm:[&>*]:min-w-0 max-sm:[&_input]:w-full max-sm:[&_select]:w-full'
+                                        : 'flex flex-wrap gap-3 items-end max-w-4xl'}>
                                         {/* Event Type */}
                                         <div className="flex flex-col gap-1 min-w-[180px]">
                                             <label className="text-[10px] font-black text-amber-700 uppercase tracking-wider flex items-center gap-1">
@@ -1419,10 +1517,10 @@ const PlanMyEventPage = () => {
 
                             {/* ─── EVENT INFO CARD ─── */}
                             {(activeCategory && activeCategory.showEventDetailsForm === true) && (
-                                <div className="px-5 pt-4 pb-2">
+                                <div className={isOfflineBooking ? 'max-w-5xl mx-auto w-full px-4 pt-4 pb-2' : 'px-5 pt-4 pb-2'}>
                                     <div className="bg-white rounded-2xl border border-purple-100 shadow-sm p-4">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <div className="flex items-center gap-4">
+                                        <div className={isOfflineBooking ? 'flex flex-wrap items-center justify-between gap-2 mb-3' : 'flex items-center justify-between mb-3'}>
+                                            <div className={isOfflineBooking ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-4'}>
                                                 <h3 className="text-xs font-black text-purple-700 uppercase tracking-wider flex items-center gap-1.5">
                                                     <span>🎉</span> Your Event Details
                                                 </h3>
@@ -1669,6 +1767,11 @@ const PlanMyEventPage = () => {
                                         embeddedState={embeddedState}
                                         onBack={() => setSelectedSellerDetail(null)}
                                     />
+                                </div>
+                            ) : isOfflineBooking ? (
+                                // Offline booking: the seller's own shop is opening (no category home / seller list).
+                                <div className="flex justify-center py-16">
+                                    <CircularProgress size={28} sx={{ color: '#8b5cf6' }} />
                                 </div>
                             ) : !activeCategory ? (
                                 <div className="px-5 pt-20 pb-8 flex flex-col items-center justify-center text-center">
