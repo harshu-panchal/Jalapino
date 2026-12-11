@@ -13,9 +13,11 @@ import CircularProgress from '@mui/material/CircularProgress';
 import SellerModuleInfoCard from '../../components/SellerModuleInfoCard';
 import { generalBookingApi } from '../../../customer/services/generalBookingApi';
 import { toast } from 'sonner';
+import { useAuth } from '@core/context/AuthContext';
 
 const EventDashboard = () => {
     const navigate = useNavigate();
+    const { user } = useAuth();
     const [stats, setStats] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     // Ticket booking opened from "Manage" (tickets have no separate seller page).
@@ -93,7 +95,20 @@ const EventDashboard = () => {
     return (
         <div className="max-w-6xl mx-auto space-y-6">
             <div>
-                <h1 className="text-2xl font-bold text-slate-800">Event Dashboard</h1>
+                <div className="flex items-center justify-between gap-3">
+                    <h1 className="text-2xl font-bold text-slate-800">Event Dashboard</h1>
+                    {/* Mobile only: opens Offline Booking (web uses the sidebar menu) */}
+                    {['offline', 'both'].includes(user?.bookingMode) && (
+                    <button
+                        type="button"
+                        onClick={() => navigate('/seller/offline-booking')}
+                        className="md:hidden shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-95 transition-transform"
+                    >
+                        <HiOutlineClipboardDocumentList className="h-4 w-4" />
+                        Offline Booking
+                    </button>
+                    )}
+                </div>
                 <p className="text-sm text-slate-500 mt-1">Overview of your event management business.</p>
             </div>
 

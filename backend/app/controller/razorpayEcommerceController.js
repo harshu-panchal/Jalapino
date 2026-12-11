@@ -65,7 +65,10 @@ export const createRazorpayEcommerceOrder = async (req, res) => {
             if (booking) {
                 if (String(booking.customer) !== String(userId)) return handleResponse(res, 403, 'You are not allowed to pay for this booking');
                 // COMPLETED booking: only the remaining balance (after advance) can be paid.
-                const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED' && Number(booking.amountPaid) > 0;
+                // Mix Payment: a COMPLETED COD booking (nothing paid yet) can also take an online part.
+                const { isMixCodAfterCompletion } = await import('./eventBookingController.js');
+                const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED'
+                    && (Number(booking.amountPaid) > 0 || await isMixCodAfterCompletion(booking));
                 if (booking.overallStatus === 'CANCELLED' || (booking.overallStatus === 'COMPLETED' && !isRemainingAfterCompletion)) {
                     return handleResponse(res, 400, 'Booking can no longer be paid');
                 }
@@ -79,10 +82,11 @@ export const createRazorpayEcommerceOrder = async (req, res) => {
                     return handleResponse(res, 400, 'Online payment is not available for this seller.');
                 }
                 const { checkEventBookingStillAvailable, EVENT_PAYMENT_HOLD_MS } = await import('./eventBookingController.js');
-                const unavailable = await checkEventBookingStillAvailable(booking);
+                // (Not for a COMPLETED booking: the event is already done.)
+                const unavailable = booking.overallStatus === 'COMPLETED' ? null : await checkEventBookingStillAvailable(booking);
                 if (unavailable) return handleResponse(res, 409, unavailable);
                 // First payment: hold the slot for this customer while they pay.
-                if (!(Number(booking.amountPaid) > 0)) {
+                if (!(Number(booking.amountPaid) > 0) && booking.overallStatus !== 'COMPLETED') {
                     booking.paymentHoldUntil = new Date(Date.now() + EVENT_PAYMENT_HOLD_MS);
                     await booking.save();
                 }

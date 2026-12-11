@@ -206,6 +206,14 @@ const sellerSchema = new mongoose.Schema(
       default: false
     },
     planMyEventEnabled: { type: Boolean, default: false },
+    // Admin "Booking Access": online (customer app), offline (seller panel Offline Booking) or both.
+    bookingMode: { type: String, enum: ['online', 'offline', 'both'], default: 'online' },
+    // Admin: Udhar (credit) payment option - shown only in the seller's offline booking checkout.
+    udharPaymentEnabled: { type: Boolean, default: false },
+    // Admin: Mix payment (part cash + part online) - offline booking checkout, and online bookings only after COMPLETED.
+    mixPaymentEnabled: { type: Boolean, default: false },
+    // Seller GST number, entered by the seller in Profile.
+    gstNumber: { type: String, trim: true, default: '' },
     retailEnabled: { type: Boolean, default: false },
     wholesaleEnabled: { type: Boolean, default: false },
     productsEnabled: { type: Boolean, default: true },

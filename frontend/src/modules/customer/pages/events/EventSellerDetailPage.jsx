@@ -93,6 +93,16 @@ const getProductPricing = (product) => {
     return { originalPrice, unitPrice: baseUnitPrice + totalAddOnExtra, baseUnitPrice, hasSalePrice, fixedExtra, selectedClickBoxExtra, totalAddOnExtra };
 };
 
+// Plan My Event GST (product HSN from DB): 'exclusive' adds the GST % on top of the line amount,
+// 'inclusive' means GST is already inside the price. Same formula as the backend booking total.
+const getProductGst = (product, lineBase = 0) => {
+    const hsn = product?.hsnId;
+    const gstPercentage = hsn && typeof hsn === 'object' && hsn.status === 'active' ? (Number(hsn.gstPercentage) || 0) : 0;
+    const gstType = product?.gstType === 'exclusive' ? 'exclusive' : 'inclusive';
+    const gstAmount = gstType === 'exclusive' ? Math.round((Number(lineBase) || 0) * gstPercentage) / 100 : 0;
+    return { gstPercentage, gstType, gstAmount };
+};
+
 // "Your Event Details" as [label, value] rows, ONLY for fields the customer filled.
 // Same rows are shown in Plan Summary, Checkout, My Orders and the seller's reservation.
 const getEventDetailRows = (info = {}) => {
@@ -135,6 +145,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const isOfflineBooking = Boolean(currentState.offlineMode);
     // Walk-in customer details are entered above (Plan My Event offline header).
     const offlineCustomer = currentState.offlineCustomer || {};
+    // Offline Booking Mode OFF: event type/date/time + event details boxes are hidden, so their checks are skipped.
+    const offlineEventDetailsOff = isOfflineBooking && Boolean(currentState.offlineEventDetailsOff);
 
     // Derived from selected categories (category toggles from admin)
     const relevantCats = selectedCategories && selectedCategories.length > 0 ? selectedCategories : [];
@@ -1475,8 +1487,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             return;
         }
 
-        // 2. Mandatory check: Event Type must be selected
+        // Resolved here (outside the check block) because they are also used for the checkout data below.
         const resolvedEventType = allEventTypes?.find(t => (t.value || t._id) === activeEventType)?.name || activeEventType || eventData?.eventType;
+        const resolvedDate = activeDate || eventData?.date || (activeMultipleDates?.[0]?.date) || '';
+        const resolvedTime = activeTime || eventData?.time || (activeMultipleDates?.[0]?.time) || '';
+        if (!offlineEventDetailsOff) {
+        // 2. Mandatory check: Event Type must be selected
         if (!resolvedEventType || resolvedEventType === 'Not selected' || !String(resolvedEventType).trim()) {
             toast.error("Please select an Event Type.");
             const el = document.getElementById('event-filter-section') || document.querySelector('select');
@@ -1485,7 +1501,6 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         }
 
         // 3. Mandatory check: Event Date must be selected
-        const resolvedDate = activeDate || eventData?.date || (activeMultipleDates?.[0]?.date) || '';
         if (!resolvedDate && (!activeMultipleDates || activeMultipleDates.length === 0)) {
             toast.error("Please select an Event Date.");
             const el = document.getElementById('event-filter-section');
@@ -1494,7 +1509,6 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         }
 
         // 4. Mandatory check: Event Time must be selected
-        const resolvedTime = activeTime || eventData?.time || (activeMultipleDates?.[0]?.time) || '';
         if (!resolvedTime && (!activeMultipleDates || activeMultipleDates.length === 0)) {
             toast.error("Please select an Event Time.");
             const el = document.getElementById('event-filter-section');
@@ -1661,6 +1675,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
         }
+        } // end: checks skipped when offline Booking Mode is OFF
 
         // Collect preferences
         const collectedPreferences = {
@@ -1701,6 +1716,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         // Offline booking: same checkout page inside the seller panel (kept apart from the customer checkout).
         if (isOfflineBooking) {
             const offlineCheckoutState = { ...checkoutState, offlineMode: true, offlineCustomer: { name: String(offlineCustomer.name || '').trim(), mobile: String(offlineCustomer.mobile || '').trim(), address: String(offlineCustomer.address || '').trim() } };
+            // Save this walk-in customer for the seller (DB), so next time 4 digits of the mobile find them.
+            axiosInstance.post('/seller/offline-customers', offlineCheckoutState.offlineCustomer).catch(() => {});
             try {
                 sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(offlineCheckoutState));
             } catch (error) {
@@ -1729,13 +1746,14 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         }
     };
 
-    const selectedProductsSubtotal = selectedProducts
+    const selectedProductsSubtotal = Math.round(selectedProducts
         .filter(product => !product.tickets || product.tickets.length === 0)
         .reduce((total, product) => {
             const pr = getProductPricing(product);
             const qty = Number(product.quantity) || 1;
-            return total + (pr.baseUnitPrice * qty) + pr.totalAddOnExtra;
-        }, 0);
+            const lineBase = (pr.baseUnitPrice * qty) + pr.totalAddOnExtra;
+            return total + lineBase + getProductGst(product, lineBase).gstAmount; // + GST when 'exclusive'
+        }, 0) * 100) / 100;
 
     // Subcategories of this seller's products (DB) + products after filter / search (any case).
     const productSubcategories = [...new Map(products
@@ -1744,7 +1762,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const activeSubFilter = productSubcategories.some(([id]) => id === productSubFilter) ? productSubFilter : 'all';
     const productSearchText = productSearch.trim().toLowerCase();
     const filteredProducts = products.filter(p => (activeSubFilter === 'all' || String(p?.subcategoryId?._id || p?.subcategoryId || '') === activeSubFilter)
-        && (!productSearchText || [p?.name, p?.brand, p?.subcategoryId?.name, p?.categoryId?.name].some(v => String(v || '').toLowerCase().includes(productSearchText))));
+        && (!productSearchText || [p?.name, p?.brand].some(v => String(v || '').toLowerCase().includes(productSearchText))));
 
     const content = (
         <div className="max-w-5xl mx-auto px-4 pt-4 pb-24">
@@ -1779,6 +1797,11 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                         <span className="shrink-0">📍</span>
                         <span className="min-w-0 break-words">{selectedSeller?.address || 'Indore, Madhya Pradesh'}</span>
                     </a>
+                    {String(selectedSeller?.gstNumber || '').trim() && (
+                        <p className="text-xs text-white/90 mt-1 font-semibold flex items-center gap-1.5">
+                            🧾 GST No: {String(selectedSeller.gstNumber).trim()}
+                        </p>
+                    )}
                     {selectedSeller?.capacityEnabled && (
                         <div className="flex flex-col gap-0.5 mt-1">
                             <p className="text-xs text-white/90 font-semibold flex items-center gap-1.5">
@@ -2407,11 +2430,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         const matchingSelected = selectedProducts.filter(p => p._id === product._id);
                                         const isSelected = matchingSelected.length > 0;
                                         const totalQuantity = matchingSelected.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
-                                        const totalPrice = matchingSelected.reduce((sum, p) => {
+                                        const totalPrice = Math.round(matchingSelected.reduce((sum, p) => {
                                             const pr = getProductPricing(p);
                                             const qty = Number(p.quantity) || 1;
-                                            return sum + (pr.baseUnitPrice * qty) + pr.totalAddOnExtra;
-                                        }, 0);
+                                            const lineBase = (pr.baseUnitPrice * qty) + pr.totalAddOnExtra;
+                                            return sum + lineBase + getProductGst(p, lineBase).gstAmount;
+                                        }, 0) * 100) / 100;
                                         const totalOriginalPrice = matchingSelected.reduce((sum, p) => {
                                             const pr = getProductPricing(p);
                                             const qty = Number(p.quantity) || 1;
@@ -2612,6 +2636,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         </span>
                                                                     )}
                                                                 </>
+                                                            )}
+                                                            {getProductGst(product).gstType === 'exclusive' && getProductGst(product).gstPercentage > 0 && (
+                                                                <span className="text-[10px] font-bold text-slate-500">+ {getProductGst(product).gstPercentage}% GST</span>
                                                             )}
                                                         </span>
                                                         {/* Capacity shown below the price */}
@@ -3018,6 +3045,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     <p className="flex flex-wrap items-center gap-x-2 text-sm font-extrabold text-purple-600">
                                                         {pricing.hasSalePrice && <span className="text-xs font-semibold text-slate-400 line-through">₹{pricing.originalPrice.toLocaleString('en-IN')}</span>}
                                                         <span>₹{pricing.baseUnitPrice.toLocaleString('en-IN')}</span>
+                                                        {getProductGst(product).gstType === 'exclusive' && getProductGst(product).gstPercentage > 0 && (
+                                                            <span className="text-[10px] font-bold text-slate-500">+ {getProductGst(product).gstPercentage}% GST</span>
+                                                        )}
                                                     </p>
                                                     <p className="text-[10px] font-semibold leading-snug text-purple-700">Made for you by the seller</p>
                                                     {(() => {
@@ -3221,6 +3251,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         <span className="min-w-0 break-words text-right font-semibold">{String(value).trim()}</span>
                                     </div>
                                 ))}
+                                {/* Seller GST number (only when the seller filled it in Profile). */}
+                                {String(selectedSeller?.gstNumber || '').trim() && (
+                                    <div className="flex justify-between gap-4 text-slate-600">
+                                        <span className="shrink-0">Seller GST No</span>
+                                        <span className="min-w-0 break-words text-right font-semibold">{String(selectedSeller.gstNumber).trim()}</span>
+                                    </div>
+                                )}
                                 {/* Only details the customer actually filled are shown. */}
                                 {(() => {
                                     const typeName = allEventTypes?.find(t => (t.value || t._id) === activeEventType)?.name || activeEventType || eventData?.eventType || '';
@@ -3321,8 +3358,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 {selectedProducts.filter(p => !p.tickets || p.tickets.length === 0).map((product, pIdx) => {
                                     const quantity = Number(product.quantity) || 1;
                                     const pricing = getProductPricing(product);
-                                    const lineTotal = (pricing.baseUnitPrice * quantity) + pricing.totalAddOnExtra;
-                                    const lineOriginalTotal = (pricing.originalPrice * quantity) + pricing.totalAddOnExtra;
+                                    const lineBase = (pricing.baseUnitPrice * quantity) + pricing.totalAddOnExtra;
+                                    const lineGst = getProductGst(product, lineBase);
+                                    const lineTotal = Math.round((lineBase + lineGst.gstAmount) * 100) / 100;
+                                    const lineOriginalTotal = (pricing.originalPrice * quantity) + pricing.totalAddOnExtra + lineGst.gstAmount;
                                     const variantKey = product.selectedVariant?.sku || product.selectedVariant?.name || pIdx;
                                     const cap = getProductCapacityConfig(product, product.selectedVariant);
                                     return (
@@ -3335,6 +3374,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     <span className="text-[10px] font-semibold text-slate-500">
                                                         ({quantity} × ₹{pricing.baseUnitPrice.toLocaleString('en-IN')})
                                                     </span>
+                                                    {lineGst.gstPercentage > 0 && (
+                                                        <span className="text-[10px] font-semibold text-slate-500">
+                                                            {lineGst.gstType === 'exclusive'
+                                                                ? `+ GST ${lineGst.gstPercentage}% (Exclude): ₹${lineGst.gstAmount.toLocaleString('en-IN')}`
+                                                                : `GST ${lineGst.gstPercentage}% (Include in price)`}
+                                                        </span>
+                                                    )}
                                                     {cap && selectedSeller?.capacityEnabled && (
                                                         <span className="text-[10px] font-bold text-purple-700">
                                                             👥 Capacity: Min = {cap.minimum}, Max = {cap.maximum > 0 ? cap.maximum : 'No limit'}
@@ -3627,12 +3673,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 const storedUnitPrice = Number(p.price) || 0;
                                                 const baseUnitOnly = storedUnitPrice - addonTotal; // strip addon from unit price
                                                 const correctEntryTotal = (baseUnitOnly * qty) + addonTotal; // addon counted once only
-                                                return sum + correctEntryTotal;
+                                                return sum + correctEntryTotal + getProductGst(p, correctEntryTotal).gstAmount; // + GST when 'exclusive'
                                             }, 0);
                                             // Product ko Add to Selection karne se pehle current variant ka
                                             // price breakdown mein include nahi hona chahiye. Add hone ke
                                             // baad hi base price aur selected add-ons total mein aayenge.
-                                            const currentVariantTotal = isItemAdded ? modalTotalAmount : 0;
+                                            const modalGst = getProductGst(imagePreview.product, isItemAdded ? modalTotalAmount : 0);
+                                            const currentVariantTotal = isItemAdded ? modalTotalAmount + modalGst.gstAmount : 0;
                                             // Grand combined total = added current variant + baaki added variants
                                             const combinedProductTotal = otherVariantsTotal + currentVariantTotal;
                                             const hasOtherVariants = otherVariantEntries.length > 0;
@@ -4123,7 +4170,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         <span className="text-slate-700 font-bold">
                                                                             ({modalSelectedVariant?.name && modalSelectedVariant.name !== 'default' ? `${modalSelectedVariant.name}: ` : ''}₹{(rawBasePrice * effectiveQty).toLocaleString('en-IN')}
                                                                             {fixedExtra > 0 ? ` +₹${fixedExtra.toLocaleString('en-IN')}` : ''}
-                                                                            {clickBoxExtra > 0 ? ` +₹${clickBoxExtra.toLocaleString('en-IN')}` : ''})
+                                                                            {clickBoxExtra > 0 ? ` +₹${clickBoxExtra.toLocaleString('en-IN')}` : ''}
+                                                                            {modalGst.gstAmount > 0 ? ` +GST ${modalGst.gstPercentage}% ₹${modalGst.gstAmount.toLocaleString('en-IN')}` : ''})
                                                                         </span>
                                                                     )}
                                                                     {/* Other added variants breakdown */}
@@ -4131,7 +4179,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                         const varLabel = p.selectedVariant?.name || p.selectedVariant?.sku || 'Other';
                                                                         const addonAmt = (p.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0);
                                                                         const baseOnly = (Number(p.price) || 0) - addonAmt;
-                                                                        const varTotal = (baseOnly * (p.quantity || 1)) + addonAmt;
+                                                                        const varBase = (baseOnly * (p.quantity || 1)) + addonAmt;
+                                                                        const varTotal = Math.round((varBase + getProductGst(p, varBase).gstAmount) * 100) / 100;
                                                                         return (
                                                                             <span key={idx} className="text-indigo-600 font-bold">
                                                                                 (+{varLabel}×{p.quantity}: ₹{varTotal.toLocaleString('en-IN')})

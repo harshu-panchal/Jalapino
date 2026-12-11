@@ -76,6 +76,10 @@ const eventBookingSchema = new mongoose.Schema({
         quantity: Number,
         price: Number,
         unitPrice: Number,
+        // GST snapshot at booking time (product HSN). gstAmount > 0 only when gstType is "exclusive" (added on top).
+        gstType: { type: String, default: 'inclusive' },
+        gstPercentage: { type: Number, default: 0 },
+        gstAmount: { type: Number, default: 0 },
         selectedColors: [String],
         selectedVariant: { type: mongoose.Schema.Types.Mixed },
         uniqueCode: { type: String, trim: true, default: '' },

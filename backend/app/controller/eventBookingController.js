@@ -51,7 +51,7 @@ export const computeEventCancellationRefund = (booking, now = Date.now()) => {
     const paid = isVerified ? verifiedPaid : legacyPaid;
     const lines = (booking.selectedProducts || []).map(line => {
         const addOns = (line.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0);
-        const lineTotal = (Number(line.price || line.unitPrice) || 0) * (Number(line.quantity) || 1) + addOns;
+        const lineTotal = (Number(line.price || line.unitPrice) || 0) * (Number(line.quantity) || 1) + addOns + (Number(line.gstAmount) || 0);
         const rules = (line.cancellationRules || [])
             .map(r => ({ hoursBefore: Number(r.hoursBefore), refundPercent: Number(r.refundPercent) }))
             .filter(r => Number.isFinite(r.hoursBefore) && Number.isFinite(r.refundPercent))
@@ -260,6 +260,16 @@ export const findEventCapacityConflict = async ({ seller, sellerId, eventDateStr
 
 // Before money is taken for an unpaid booking: is its date/slot still free?
 // (another customer may have paid first, or the seller blocked the date).
+// Mix Payment: a COMPLETED COD booking with nothing paid yet may take an online part
+// (only when the admin turned Mix Payment ON for every seller of the booking, DB).
+export const isMixCodAfterCompletion = async (booking) => {
+    if (booking?.overallStatus !== 'COMPLETED' || String(booking.paymentMode || '').toUpperCase() !== 'COD' || Number(booking.amountPaid) > 0) return false;
+    const sellerIds = (booking.services || []).map(s => s.seller).filter(Boolean);
+    if (!sellerIds.length) return false;
+    const sellers = await Seller.find({ _id: { $in: sellerIds } }).select('mixPaymentEnabled').lean();
+    return sellers.length === sellerIds.length && sellers.every(s => s.mixPaymentEnabled === true);
+};
+
 export const checkEventBookingStillAvailable = async (booking, { includeHolds = true } = {}) => {
     if (!booking || isEventBookingCalendarLocked(booking)) return null;
     const sellerId = (booking.services || []).map(s => s.seller).find(Boolean);
@@ -421,6 +431,11 @@ export const createEventBooking = async (req, res) => {
         if (!sellerId) {
             return handleResponse(res, 400, "Seller is required for booking");
         }
+        // Admin "Booking Access" = Offline only -> online booking not allowed for this seller.
+        const accessSeller = await Seller.findById(sellerId).select('bookingMode').lean();
+        if (accessSeller?.bookingMode === 'offline') {
+            return handleResponse(res, 400, "Online booking is not available for this seller.");
+        }
 
         const baseAmount = Number(amount || 0);
         if (!Number.isFinite(baseAmount) || baseAmount < 0) {
@@ -456,7 +471,9 @@ export const createEventBooking = async (req, res) => {
             const productDocs = await Product.find({
                 _id: { $in: selectedProductLines.map(line => line.productId) },
                 sellerId,
-            }).select('_id name price salePrice colors variants hasAddOn fixedAddOns clickBoxAddOns cancellationPolicy cancellationRules').lean();
+            }).select('_id name price salePrice colors variants hasAddOn fixedAddOns clickBoxAddOns cancellationPolicy cancellationRules hsnId gstType')
+                .populate('hsnId', 'gstPercentage status')
+                .lean();
 
             const productsById = new Map(productDocs.map(product => [String(product._id), product]));
             if (selectedProductLines.some(line => !productsById.has(String(line.productId)))) {
@@ -470,6 +487,11 @@ export const createEventBooking = async (req, res) => {
                 // product's first variant (same default the customer UI uses), so
                 // capacity checks are never skipped.
                 const fallbackVariant = !line.uniqueCode ? (doc.variants || [])[0] : null;
+                // GST from the product's active HSN (DB). Exclusive -> added on top of the line; inclusive -> already in the price.
+                const gstPercentage = doc.hsnId?.status === 'active' ? (Number(doc.hsnId.gstPercentage) || 0) : 0;
+                const gstType = doc.gstType === 'exclusive' ? 'exclusive' : 'inclusive';
+                const lineBase = (finalPrice * line.quantity) + addOnTotal;
+                const gstAmount = gstType === 'exclusive' ? Math.round(lineBase * gstPercentage) / 100 : 0;
                 return {
                     ...line,
                     // Always taken from the DB product (never from the client).
@@ -484,7 +506,10 @@ export const createEventBooking = async (req, res) => {
                     productName: doc.name,
                     price: finalPrice,
                     unitPrice: finalPrice,
-                    lineTotal: (finalPrice * line.quantity) + addOnTotal
+                    gstType,
+                    gstPercentage,
+                    gstAmount,
+                    lineTotal: lineBase + gstAmount
                 };
             });
 
@@ -496,9 +521,9 @@ export const createEventBooking = async (req, res) => {
                 return handleResponse(res, 400, "One or more selected product colors are unavailable");
             }
 
-            productSubtotal = selectedProductLines.reduce((sum, line) => {
+            productSubtotal = Math.round(selectedProductLines.reduce((sum, line) => {
                 return sum + line.lineTotal;
-            }, 0);
+            }, 0) * 100) / 100;
         }
 
         // Fetch GASP Global Settings
@@ -707,7 +732,7 @@ export const getMyEventBookings = async (req, res) => {
         const customerId = req.user.id || req.user._id;
         const bookings = await EventBooking.find({ customer: customerId })
             .populate('services.category', 'name icon')
-            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode paymentUpiId acceptsCOD acceptsRazorpay')
+            .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode paymentUpiId acceptsCOD acceptsRazorpay gstNumber mixPaymentEnabled')
             .populate('selectedProducts.productId', 'name')
             .sort({ createdAt: -1 });
         return handleResponse(res, 200, 'Event bookings fetched successfully', bookings);
@@ -1057,7 +1082,9 @@ export const processPaymentForBooking = async (req, res) => {
         }
 
         // COMPLETED booking: only the remaining balance (after advance) can be paid.
-        const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED' && Number(booking.amountPaid) > 0;
+        // Mix Payment: a COMPLETED COD booking (nothing paid yet) can also take an online part.
+        const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED'
+            && (Number(booking.amountPaid) > 0 || await isMixCodAfterCompletion(booking));
         if (booking.overallStatus === 'CANCELLED' || (booking.overallStatus === 'COMPLETED' && !isRemainingAfterCompletion)) {
             return handleResponse(res, 400, 'Booking can no longer be paid');
         }
@@ -1098,7 +1125,8 @@ export const processPaymentForBooking = async (req, res) => {
         const wasLockedBeforePayment = isEventBookingCalendarLocked(booking);
         // 3. First payment only: the slot must still be free (another customer may
         //    have paid first). If not, give this money back right away.
-        const unavailable = await checkEventBookingStillAvailable(booking);
+        // (Not for a COMPLETED booking: the event is already done.)
+        const unavailable = booking.overallStatus === 'COMPLETED' ? null : await checkEventBookingStillAvailable(booking);
         if (unavailable) {
             try {
                 await razorpay.payments.refund(razorpay_payment_id, { amount: Math.round(Number(rzpPayment.amount || 0)) });

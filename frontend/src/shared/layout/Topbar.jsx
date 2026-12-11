@@ -274,6 +274,7 @@ const Topbar = ({ onMenuClick }) => {
                     )}
                 </div>
 
+                {!location.pathname.startsWith('/seller/offline-booking') && (
                 <form onSubmit={handleSearchSubmit} className="relative w-full md:w-[400px] group hidden md:block">
                     <HiOutlineSearch className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 group-focus-within:text-primary transition-all duration-300" />
                     <input
@@ -285,6 +286,7 @@ const Topbar = ({ onMenuClick }) => {
                         className="w-full pl-10 pr-4 py-2 bg-gray-100/50 border border-transparent rounded-xl text-xs font-medium focus:bg-white focus:ring-2 focus:ring-primary/10 focus:border-primary/20 transition-all duration-500 outline-none"
                     />
                 </form>
+                )}
             </div>
 
             <div className="flex items-center space-x-4">

@@ -881,11 +881,16 @@ const EventReservations = () => {
                                         <div key={pIdx} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs">
                                             <div className="flex justify-between font-bold text-slate-800">
                                                 <span>{p.productName || 'Product'} {p.selectedVariant?.name ? `(${p.selectedVariant.name})` : ''} × {p.quantity || 1}</span>
-                                                <span className="text-purple-700">₹{((p.price || p.unitPrice || 0) * (p.quantity || 1) + (p.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0)).toLocaleString('en-IN')}</span>
+                                                <span className="text-purple-700">₹{((p.price || p.unitPrice || 0) * (p.quantity || 1) + (p.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0) + (Number(p.gstAmount) || 0)).toLocaleString('en-IN')}</span>
                                             </div>
                                             <div className="text-[10px] font-semibold text-slate-500 pl-1 mt-0.5">
                                                 ({p.quantity || 1} × ₹{Number(p.price || p.unitPrice || 0).toLocaleString('en-IN')})
                                             </div>
+                                            {Number(p.gstPercentage) > 0 && (
+                                                <div className="text-[10px] font-semibold text-slate-500 pl-1 mt-0.5">
+                                                    {p.gstType === 'exclusive' ? `+ GST ${p.gstPercentage}% (Exclude): ₹${Number(p.gstAmount || 0).toLocaleString('en-IN')}` : `GST ${p.gstPercentage}% (Include in price)`}
+                                                </div>
+                                            )}
                                             {Array.isArray(p.selectedAddOns) && p.selectedAddOns.length > 0 && (
                                                 <div className="flex flex-wrap gap-1 mt-1.5 pl-1">
                                                     {p.selectedAddOns.map((ad, aIdx) => (

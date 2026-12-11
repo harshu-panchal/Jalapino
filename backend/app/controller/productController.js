@@ -495,9 +495,11 @@ export const getProducts = async (req, res) => {
       const [rawProducts, total] = await Promise.all([
         Product.find(finalQuery)
         .select(
-            "name slug description sku price salePrice stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants tickets ticketingSystem videoUrl createdAt deliveryCoverage isDelivery isService isRental colors cancellationPolicy cancellationRules",
+            "name slug description sku price salePrice stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured variants tickets ticketingSystem videoUrl createdAt deliveryCoverage isDelivery isService isRental colors cancellationPolicy cancellationRules hsnId gstType",
           )
           // No .populate() — names resolved via cache-backed entityNameCache
+          // (HSN only: GST % for Plan My Event prices — inclusive / exclusive)
+          .populate("hsnId", "hsnCode gstPercentage status")
           .sort(sortQuery)
           .skip(skip)
           .limit(limit)

@@ -209,6 +209,12 @@ const SellerRoutes = () => {
     activeNavItems = activeNavItems.filter(item => !['Go Live'].includes(item.label));
   }
 
+  // Admin "Booking Access": Offline Booking only for Offline / Both.
+  const canOfflineBooking = ['offline', 'both'].includes(user?.bookingMode);
+  if (!canOfflineBooking) {
+    activeNavItems = activeNavItems.filter(item => !['Offline Booking'].includes(item.label));
+  }
+
   return (
     <DashboardLayout navItems={activeNavItems} title={isEventSeller && !isRetailEnabled ? "Event Management" : isRetailEnabled && !isEventSeller ? "Seller Panel" : "Seller & Event Dashboard"}>
       <Routes>
@@ -260,8 +266,12 @@ const SellerRoutes = () => {
             <Route path="/packages" element={<EventPackages />} />
             <Route path="/reservations" element={<EventReservations />} />
             <Route path="/calendar" element={<EventCalendar />} />
-            <Route path="/offline-booking" element={<OfflineBooking />} />
-            <Route path="/offline-booking/checkout" element={<EventCheckoutPage />} />
+            {canOfflineBooking && (
+              <>
+                <Route path="/offline-booking" element={<OfflineBooking />} />
+                <Route path="/offline-booking/checkout" element={<EventCheckoutPage />} />
+              </>
+            )}
           </>
         )}
 

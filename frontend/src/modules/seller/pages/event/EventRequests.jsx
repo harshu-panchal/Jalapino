@@ -315,9 +315,14 @@ const EventRequests = () => {
                                                         {p.productName || 'Product'} {p.selectedVariant?.name ? `(${p.selectedVariant.name})` : ''} × {p.quantity}
                                                     </span>
                                                     <span className="font-bold text-purple-700">
-                                                        ₹{((p.price || p.unitPrice || 0) * (p.quantity || 1) + (p.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0)).toLocaleString('en-IN')}
+                                                        ₹{((p.price || p.unitPrice || 0) * (p.quantity || 1) + (p.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0) + (Number(p.gstAmount) || 0)).toLocaleString('en-IN')}
                                                     </span>
                                                     <span className="w-full pl-2 text-[10px] font-semibold text-slate-500">({p.quantity || 1} × ₹{Number(p.price || p.unitPrice || 0).toLocaleString('en-IN')})</span>
+                                                    {Number(p.gstPercentage) > 0 && (
+                                                        <span className="w-full pl-2 text-[10px] font-semibold text-slate-500">
+                                                            {p.gstType === 'exclusive' ? `+ GST ${p.gstPercentage}% (Exclude): ₹${Number(p.gstAmount || 0).toLocaleString('en-IN')}` : `GST ${p.gstPercentage}% (Include in price)`}
+                                                        </span>
+                                                    )}
                                                     {(p.selectedVariant?.minimum || p.selectedVariant?.maximum || p.selectedVariant?.totalCapacity) && (
                                                         <span className="w-full pl-2 text-[10px] font-bold text-purple-700">👥 Cap: Min = {p.selectedVariant.minimum || 1}, Max = {p.selectedVariant.maximum || p.selectedVariant.totalCapacity || 'No limit'} ({String(p.selectedVariant.bookingType || 'MULTIPLE').toUpperCase()})</span>
                                                     )}

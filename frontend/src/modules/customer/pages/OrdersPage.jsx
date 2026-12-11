@@ -77,7 +77,7 @@ const previewEventRefund = (booking) => {
     const paid = isVerified ? verifiedPaid : legacyPaid;
     const lines = (booking.selectedProducts || []).map(line => {
         const addOns = (line.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0);
-        const lineTotal = (Number(line.price || line.unitPrice) || 0) * (Number(line.quantity) || 1) + addOns;
+        const lineTotal = (Number(line.price || line.unitPrice) || 0) * (Number(line.quantity) || 1) + addOns + (Number(line.gstAmount) || 0);
         const rules = [...(line.cancellationRules || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
         const slab = rules.find(r => hoursLeft >= Number(r.hoursBefore));
         const refundPercent = slab ? Math.min(100, Math.max(0, Number(slab.refundPercent) || 0)) : 0;
@@ -461,6 +461,7 @@ const OrdersPage = () => {
                 .filter((v, i, arr) => v && !arr.slice(0, i).some(prev => prev.toLowerCase().includes(v.toLowerCase())))
                 .join(', ');
             if (sellerAddress) row('Address', sellerAddress);
+            if (String(seller.gstNumber || '').trim()) row('GST Number', String(seller.gstNumber).trim());
             y += 2; line();
 
             heading('Event Details');
@@ -500,7 +501,7 @@ const OrdersPage = () => {
                 const name = `${p.productId?.name || p.productName || 'Product'}${p.selectedVariant?.name ? ` (${p.selectedVariant.name})` : ''}`;
                 const nameLines = doc.splitTextToSize(name, cols[1] - cols[0] - 4);
                 const rate = Number(p.price || p.unitPrice || 0);
-                const amount = Number(p.lineTotal || (rate * (p.quantity || 1)));
+                const amount = Number(p.lineTotal || (rate * (p.quantity || 1))) + (Number(p.gstAmount) || 0); // + GST when 'exclusive'
                 ensure(nameLines.length * 4.5 + 2);
                 doc.setFontSize(9);
                 doc.text(nameLines, cols[0] + 1, y);
@@ -513,6 +514,12 @@ const OrdersPage = () => {
                     ensure(addOns.length * 4);
                     doc.setFontSize(8); doc.setTextColor(100, 116, 139);
                     doc.text(addOns, cols[0] + 3, y); y += addOns.length * 4;
+                    doc.setTextColor(30, 41, 59);
+                }
+                if (Number(p.gstPercentage) > 0) {
+                    ensure(4);
+                    doc.setFontSize(8); doc.setTextColor(100, 116, 139);
+                    doc.text(p.gstType === 'exclusive' ? `+ GST ${p.gstPercentage}% (Exclude): ${rs(p.gstAmount)}` : `GST ${p.gstPercentage}% (Include in price)`, cols[0] + 3, y); y += 4;
                     doc.setTextColor(30, 41, 59);
                 }
                 const refundRows = formatRefundRules(p.cancellationRules);
@@ -607,6 +614,13 @@ const OrdersPage = () => {
     };
     // COD / Razorpay: shown only when admin kept it enabled for the seller (Payment Options).
     const sellersAllow = (booking, field) => (booking?.services || []).map(s => s?.seller).filter(Boolean).every(sel => sel?.[field] !== false);
+    // Mix Payment (admin ON for the seller, DB): only after the booking is COMPLETED - part online now, rest in cash.
+    const canMixPay = (booking) => {
+        const sellers = (booking?.services || []).map(s => s?.seller).filter(Boolean);
+        return sellers.length > 0 && sellers.every(sel => sel?.mixPaymentEnabled === true) && sellersAllow(booking, 'acceptsRazorpay') && sellersAllow(booking, 'acceptsCOD');
+    };
+    const [mixPayBookingId, setMixPayBookingId] = useState(null);
+    const [mixCash, setMixCash] = useState('');
     const handleQrPayment = async () => {
         if (!qrPayBooking) return;
         if (qrUtr.trim().length < 4) {
@@ -745,6 +759,63 @@ const OrdersPage = () => {
             toast.dismiss('payment');
         } catch (error) {
             toast.error(error.message || "Failed to initiate payment", { id: 'payment' });
+        }
+    };
+
+    // Mix Payment: the online part is paid now (Razorpay, verified by the server), then the rest
+    // becomes cash (COD) - the seller collects it and marks "Save COD Paid" (same as the cash option).
+    const handleRemainingMix = async (booking) => {
+        const remainingAmount = getEventRemainingDue(booking);
+        const cashAmount = Math.round((Number(mixCash) || 0) * 100) / 100;
+        const onlineAmount = Math.round((remainingAmount - cashAmount) * 100) / 100;
+        if (!(cashAmount > 0) || !(onlineAmount > 0)) {
+            toast.error(`Enter a cash amount between ₹1 and ₹${Math.max(0, remainingAmount - 1).toLocaleString('en-IN')}.`, { id: 'payment' });
+            return;
+        }
+        try {
+            toast.loading("Initiating Gateway...", { id: 'payment' });
+            const rzpRes = await customerApi.createRazorpayOrder(booking._id, { amount: onlineAmount });
+            if (!rzpRes.data || !rzpRes.data.result) {
+                throw new Error("Failed to create Razorpay order");
+            }
+            const options = {
+                key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
+                amount: rzpRes.data.result.amount,
+                currency: "INR",
+                name: "Jalpaino Events",
+                description: `Mix Payment (online part) for Booking ${booking.bookingId}`,
+                order_id: rzpRes.data.result.id,
+                handler: async function (response) {
+                    try {
+                        toast.loading("Verifying payment...", { id: 'payment' });
+                        const { data } = await customerApi.verifyEventPayment(booking._id, {
+                            razorpay_order_id: response.razorpay_order_id,
+                            razorpay_payment_id: response.razorpay_payment_id,
+                            razorpay_signature: response.razorpay_signature,
+                        });
+                        const updated = data?.result || data?.data;
+                        // Rest of the balance in cash to the seller.
+                        await customerApi.updateEventBooking(booking._id, { paymentMode: 'COD' });
+                        toast.success(`₹${onlineAmount.toLocaleString('en-IN')} paid online. Pay ₹${cashAmount.toLocaleString('en-IN')} in cash to the seller.`, { id: 'payment' });
+                        setEventBookings(prev => prev.map(b => b._id === booking._id
+                            ? { ...b, paymentMode: 'COD', ...(updated ? { paymentStatus: updated.paymentStatus, overallStatus: updated.overallStatus, amountPaid: updated.amountPaid } : {}) }
+                            : b));
+                        setMixPayBookingId(null);
+                        setMixCash('');
+                    } catch (err) {
+                        toast.error(err?.response?.data?.message || "Failed to confirm payment.", { id: 'payment' });
+                    }
+                },
+                theme: { color: "#9333ea" }
+            };
+            const rzp = new window.Razorpay(options);
+            rzp.on('payment.failed', function (response) {
+                toast.error("Payment failed: " + response.error.description, { id: 'payment' });
+            });
+            rzp.open();
+            toast.dismiss('payment');
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || "Failed to initiate payment", { id: 'payment' });
         }
     };
 
@@ -1188,9 +1259,14 @@ const OrdersPage = () => {
                                                     <span className="font-semibold">
                                                         {product.productId?.name || product.productName || 'Product'}{product.selectedVariant?.name ? ` (${product.selectedVariant.name})` : ''} × {product.quantity}
                                                     </span>
-                                                    <span className="font-bold text-purple-700">₹{Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))).toLocaleString('en-IN')}</span>
+                                                    <span className="font-bold text-purple-700">₹{(Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))) + (Number(product.gstAmount) || 0)).toLocaleString('en-IN')}</span>
                                                 </div>
                                                 <div className="pl-2 text-[10px] font-semibold text-slate-500">({product.quantity || 1} × ₹{Number(product.price || product.unitPrice || 0).toLocaleString('en-IN')})</div>
+                                                {Number(product.gstPercentage) > 0 && (
+                                                    <div className="pl-2 text-[10px] font-semibold text-slate-500">
+                                                        {product.gstType === 'exclusive' ? `+ GST ${product.gstPercentage}% (Exclude): ₹${Number(product.gstAmount || 0).toLocaleString('en-IN')}` : `GST ${product.gstPercentage}% (Include in price)`}
+                                                    </div>
+                                                )}
                                                 {product.selectedAddOns?.length > 0 && <div className="pl-2 text-[10px] text-purple-700">Add-ons: {product.selectedAddOns.map(addOn => `${addOn.name} (₹${addOn.price})`).join(', ')}</div>}
                                                 {Array.isArray(product.selectedColors) && product.selectedColors.length > 0 && (
                                                     <div className="pl-2 mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-bold text-slate-600">
@@ -1209,7 +1285,7 @@ const OrdersPage = () => {
                                                     // Same slabs as formatRefundRules; amount = this product's share of the amount paid.
                                                     const sortedRules = [...(product.cancellationRules || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
                                                     const bookingTotal = Number(booking.totalAmount) || 0;
-                                                    const productTotal = Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))) || 0;
+                                                    const productTotal = (Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))) || 0) + (Number(product.gstAmount) || 0);
                                                     const productPaid = bookingTotal > 0 ? previewEventRefund(booking).paid * (productTotal / bookingTotal) : 0;
                                                     const refundRows = sortedRules.map((r, i) => ({
                                                         label: i === 0 ? `${r.hoursBefore}+ hrs before event` : `${r.hoursBefore}–${sortedRules[i - 1].hoursBefore} hrs before event`,
@@ -1295,6 +1371,9 @@ const OrdersPage = () => {
                                                 )}
                                                 <p className={(service.seller?.shopName || service.seller?.businessName) ? "text-[11px] text-slate-500" : "text-sm font-bold text-slate-800"}>Category Name: {service.category?.name || 'Category'}</p>
                                                 <p className="text-[11px] text-slate-500">Provider: {service.seller?.name || service.seller?.businessName || 'Assigned Seller'}</p>
+                                                {String(service.seller?.gstNumber || '').trim() && (
+                                                    <p className="text-[11px] text-slate-500">GST No: {String(service.seller.gstNumber).trim()}</p>
+                                                )}
                                             </div>
                                             <div className="flex items-center gap-2">
                                                 <span className={`text-[10px] font-bold px-2 py-1 rounded-md uppercase ${
@@ -1483,6 +1562,41 @@ const OrdersPage = () => {
                                                 className="w-full flex items-center justify-center gap-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 py-2.5 rounded-xl text-xs font-bold transition-all mb-1"
                                             >
                                                 Pay Remaining ₹{getEventRemainingDue(booking).toLocaleString('en-IN')} in Cash (COD)
+                                            </button>
+                                        )
+                                    )}
+
+                                    {/* Mix Payment: only after COMPLETED, only when admin turned it ON for the seller */}
+                                    {/* Online advance paid, COD advance paid in cash, or COD with nothing paid yet */}
+                                    {booking.overallStatus === 'COMPLETED' && booking.paymentStatus !== 'PAID' && canMixPay(booking) && getEventRemainingDue(booking) > 1
+                                        && ((booking.paymentStatus === 'ADVANCE_PAID' && Number(booking.amountPaid) > 0)
+                                            || (String(booking.paymentMode || '').toUpperCase() === 'COD' && !(Number(booking.amountPaid) > 0))) && (
+                                        mixPayBookingId === booking._id ? (
+                                            <div className="w-full space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-3 mb-1">
+                                                <p className="text-xs font-bold text-purple-900">Mix Payment · Balance ₹{getEventRemainingDue(booking).toLocaleString('en-IN')}</p>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="flex-1 text-xs text-slate-600">Cash to seller</span>
+                                                    <div className="relative w-28">
+                                                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
+                                                        <input type="number" min="0" step="0.01" inputMode="decimal" value={mixCash} onChange={(e) => setMixCash(e.target.value)} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center justify-between text-xs">
+                                                    <span className="text-slate-600">Online now</span>
+                                                    <span className="font-bold text-slate-800">₹{Math.max(0, Math.round((getEventRemainingDue(booking) - (Number(mixCash) || 0)) * 100) / 100).toLocaleString('en-IN')}</span>
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <button type="button" onClick={() => { setMixPayBookingId(null); setMixCash(''); }} className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-600">Cancel</button>
+                                                    <button type="button" onClick={() => handleRemainingMix(booking)} className="rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-2 text-xs font-bold text-white">Pay Online Part</button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setMixPayBookingId(booking._id); setMixCash(''); }}
+                                                className="w-full flex items-center justify-center gap-2 bg-white border border-purple-300 hover:bg-purple-50 text-purple-700 py-2.5 rounded-xl text-xs font-bold transition-all mb-1"
+                                            >
+                                                Mix Payment (Cash + Online)
                                             </button>
                                         )
                                     )}

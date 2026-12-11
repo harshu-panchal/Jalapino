@@ -118,6 +118,9 @@ const SellerDetail = () => {
                 hasProductAccess: data.hasProductAccess !== false,
                 retailEnabled: data.retailEnabled ?? true,
                 planMyEventEnabled: data.planMyEventEnabled ?? false,
+                bookingMode: data.bookingMode || 'online',
+                udharPaymentEnabled: data.udharPaymentEnabled ?? false,
+                mixPaymentEnabled: data.mixPaymentEnabled ?? false,
                 eventDetailsEnabled: data.eventDetailsEnabled ?? false,
                 primaryContactEnabled: data.primaryContactEnabled ?? true,
                 coupleContactEnabled: data.coupleContactEnabled ?? true,
@@ -301,6 +304,9 @@ const SellerDetail = () => {
                 walletEnabled: seller.walletEnabled,
                 analyticsEnabled: seller.analyticsEnabled,
                 planMyEventEnabled: seller.planMyEventEnabled,
+                bookingMode: seller.bookingMode || 'online',
+                udharPaymentEnabled: Boolean(seller.udharPaymentEnabled),
+                mixPaymentEnabled: Boolean(seller.mixPaymentEnabled),
                 isShopActive: seller.isShopActive,
                 shopTimingsEnabled: seller.shopTimingsEnabled,
                 shopHolidaysEnabled: seller.shopHolidaysEnabled,
@@ -871,6 +877,25 @@ const SellerDetail = () => {
                                                     onChange={handlePermissionChange('planMyEventEnabled')}
                                                 />
 
+                                                {/* Booking Access: Offline / Online / Both (saved on Update) */}
+                                                <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 col-span-1 md:col-span-2">
+                                                    <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Booking Access</h5>
+                                                    <p className="text-[10px] text-slate-500 font-medium mt-1 mb-3">Choose which booking this seller can use. Click Update to apply.</p>
+                                                    <div className="grid grid-cols-3 gap-2">
+                                                        {[['offline', 'Offline Booking'], ['online', 'Online Booking'], ['both', 'Both']].map(([mode, label]) => (
+                                                            <button
+                                                                key={mode}
+                                                                type="button"
+                                                                disabled={!isEditMode}
+                                                                onClick={() => setSeller(prev => ({ ...prev, bookingMode: mode }))}
+                                                                className={`px-2 py-2.5 rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-wide border transition-colors disabled:cursor-not-allowed ${(seller.bookingMode || 'online') === mode ? 'bg-violet-600 text-white border-violet-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-violet-300 disabled:hover:border-slate-200'}`}
+                                                            >
+                                                                {label}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
+
                                                 {/* Shop Operation Settings */}
                                                 <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 mb-4 col-span-1 md:col-span-2">
                                                     <div className="flex flex-col gap-1 mb-4 border-b border-slate-200 pb-3">
@@ -1352,6 +1377,20 @@ const SellerDetail = () => {
                                                     checked={seller.acceptsRazorpay ?? true}
                                                     disabled={!isEditMode}
                                                     onChange={handlePermissionChange('acceptsRazorpay')}
+                                                />
+                                                <PermissionToggle
+                                                    label="Udhar Payment"
+                                                    description="Allow Udhar (credit) payment in offline booking only"
+                                                    checked={seller.udharPaymentEnabled ?? false}
+                                                    disabled={!isEditMode}
+                                                    onChange={handlePermissionChange('udharPaymentEnabled')}
+                                                />
+                                                <PermissionToggle
+                                                    label="Mix Payment"
+                                                    description="Part cash + part online: offline booking, and online booking only after completed"
+                                                    checked={seller.mixPaymentEnabled ?? false}
+                                                    disabled={!isEditMode}
+                                                    onChange={handlePermissionChange('mixPaymentEnabled')}
                                                 />
                                             </div>
                                         </div>

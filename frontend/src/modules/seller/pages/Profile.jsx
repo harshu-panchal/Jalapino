@@ -60,6 +60,7 @@ const SellerProfile = () => {
     shopName: "",
     phone: "",
     email: "",
+    gstNumber: "",
     lat: null,
     lng: null,
     radius: 5,
@@ -166,6 +167,7 @@ const SellerProfile = () => {
         description: data.description || "",
         phone: data.phone,
         email: data.email,
+        gstNumber: data.gstNumber || "",
         lat: data.location?.coordinates[1] || null,
         lng: data.location?.coordinates[0] || null,
         radius: data.serviceRadius || 5,
@@ -472,6 +474,8 @@ const SellerProfile = () => {
           }
         }
       });
+      // Always send GST number (even empty, so seller can clear it).
+      payload.set("gstNumber", String(formData.gstNumber || "").trim());
 
       payload.set("advanceBookingBuffer", String(Number(formData.advanceBookingBuffer) || 0));
       payload.set("advanceBookingBufferUnit", String(formData.advanceBookingBufferUnit || "days"));
@@ -709,6 +713,26 @@ const SellerProfile = () => {
                       value={formData.email}
                       onChange={handleChange}
                       disabled={!isEditing}
+                      className="w-full pl-14 pr-6 py-4 bg-slate-50 border-2 border-transparent rounded-lg text-sm font-bold text-slate-700 outline-none focus:bg-white focus:border-slate-100 transition-all disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                    GST Number
+                  </label>
+                  <div className="relative group">
+                    <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 text-xs font-black">
+                      GST
+                    </div>
+                    <input
+                      type="text"
+                      name="gstNumber"
+                      value={formData.gstNumber || ""}
+                      onChange={(e) => setFormData({ ...formData, gstNumber: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 15) })}
+                      disabled={!isEditing}
+                      placeholder="e.g. 10ABCDE1234F1Z5"
                       className="w-full pl-14 pr-6 py-4 bg-slate-50 border-2 border-transparent rounded-lg text-sm font-bold text-slate-700 outline-none focus:bg-white focus:border-slate-100 transition-all disabled:opacity-70"
                     />
                   </div>

@@ -431,6 +431,11 @@ export const updateSellerProfile = async (req, res) => {
       seller.paymentUpiId = upiId;
     }
 
+    // Seller GST number (shown to customers on booking pages, checkout, orders and invoice).
+    if (req.body.gstNumber !== undefined) {
+      seller.gstNumber = String(req.body.gstNumber || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15);
+    }
+
     // Shop description: seller can edit it only when admin has enabled the toggle.
     if (req.body.description !== undefined && seller.sellerDescriptionEnabled) {
       seller.description = String(req.body.description || '').trim();
@@ -580,3 +585,42 @@ export const acceptSellerTerms = async (req, res) => {
 };
 
 
+
+// Offline Booking: walk-in customers of this seller.
+// GET  /seller/offline-customers?q=<digits>  -> matching customers (4+ digits of mobile)
+// POST /seller/offline-customers {name, mobile, address} -> save / update by mobile
+export const searchOfflineCustomers = async (req, res) => {
+  try {
+    const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
+    const digits = String(req.query.q || "").replace(/\D/g, "").slice(0, 10);
+    if (digits.length < 4) return handleResponse(res, 200, "Offline customers", []);
+    const customers = await OfflineCustomer.find({ seller: req.user.id, mobile: { $regex: digits } })
+      .select("name mobile address")
+      .sort({ updatedAt: -1 })
+      .limit(10)
+      .lean();
+    return handleResponse(res, 200, "Offline customers", customers);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const saveOfflineCustomer = async (req, res) => {
+  try {
+    const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
+    const name = String(req.body?.name || "").trim();
+    const mobile = String(req.body?.mobile || "").replace(/\D/g, "");
+    const address = String(req.body?.address || "").trim();
+    if (!name || !/^\d{10}$/.test(mobile)) {
+      return handleResponse(res, 400, "Customer name and a valid 10-digit mobile number are required");
+    }
+    const customer = await OfflineCustomer.findOneAndUpdate(
+      { seller: req.user.id, mobile },
+      { $set: { name, address } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean();
+    return handleResponse(res, 200, "Offline customer saved", customer);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};

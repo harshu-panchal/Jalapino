@@ -8,7 +8,7 @@ import {
     resetPassword,
     reuploadSellerDocuments,
 } from "../controller/sellerAuthController.js";
-import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms } from "../controller/sellerController.js";
+import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer } from "../controller/sellerController.js";
 import { getSellerStats, getSellerEarnings } from "../controller/sellerStatsController.js";
 import { getSellerWalletSummaryController } from "../controller/adminFinanceController.js";
 import { saveFcmToken } from "../modules/notifications/notification.controller.js";
@@ -62,6 +62,10 @@ router.put(
     upload.any(),
     reuploadSellerDocuments
 );
+
+// Offline Booking: walk-in customers of this seller (search by mobile, save on View Details).
+router.get("/offline-customers", verifyToken, allowRoles("seller"), searchOfflineCustomers);
+router.post("/offline-customers", verifyToken, allowRoles("seller"), saveOfflineCustomer);
 
 router.get(
     "/profile",

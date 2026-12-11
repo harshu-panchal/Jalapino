@@ -213,7 +213,7 @@ export const createCustomizationRequest = async (req, res) => {
 
 // Same product fields as the customer product list, so the customization product works
 // exactly like a normal product on the seller page (add, popup, plan summary, booking).
-const CUSTOMIZATION_PRODUCT_FIELDS = 'name slug description sku price salePrice stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus isFeatured variants tickets ticketingSystem videoUrl createdAt deliveryCoverage isDelivery isService isRental colors cancellationPolicy cancellationRules customizationRequest customizationCustomer';
+const CUSTOMIZATION_PRODUCT_FIELDS = 'name slug description sku price salePrice stock brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId status approvalStatus isFeatured variants tickets ticketingSystem videoUrl createdAt deliveryCoverage isDelivery isService isRental colors cancellationPolicy cancellationRules customizationRequest customizationCustomer hsnId gstType';
 
 // Each request + the customization products the seller made for it, and whether that
 // customer's event is completed (a COMPLETED booking contains the product).
@@ -222,6 +222,7 @@ const attachCustomizationProducts = async (items, { forCustomer = false } = {}) 
     if (!items.length) return items;
     const products = await Product.find({ customizationRequest: { $in: items.map(r => r._id) } })
         .select(CUSTOMIZATION_PRODUCT_FIELDS)
+        .populate('hsnId', 'hsnCode gstPercentage status')
         .lean();
     const completed = products.length
         ? await EventBooking.distinct('selectedProducts.productId', { overallStatus: 'COMPLETED', 'selectedProducts.productId': { $in: products.map(p => p._id) } })

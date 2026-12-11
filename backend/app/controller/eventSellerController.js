@@ -60,6 +60,9 @@ export const searchEventSellers = async (req, res) => {
         // Admin turned "Plan My Event" OFF for this seller -> never shown in Plan My Event
         // (list or search). Old sellers without this field keep working as before.
         { planMyEventEnabled: { $ne: false } },
+        // Admin "Booking Access" = Offline only -> not shown for online booking in the
+        // customer app. The seller panel's Offline Booking (offline=1) finds only Offline / Both.
+        req.query.offline === '1' ? { bookingMode: { $in: ['offline', 'both'] } } : { bookingMode: { $ne: 'offline' } },
         {
           $or: [
             { isEventSeller: true },

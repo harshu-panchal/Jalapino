@@ -379,6 +379,7 @@ const AddProduct = () => {
     countryOfOrigin: "",
     fssaiLicense: "",
     hsnId: "",
+    gstType: "inclusive",
     colors: [],
     ingredients: "",
     hasBrandName: false,
@@ -622,6 +623,7 @@ const AddProduct = () => {
       if (formData.hsnId) {
         data.append("hsnId", formData.hsnId);
       }
+      data.append("gstType", formData.gstType === "exclusive" ? "exclusive" : "inclusive");
 
       // Images
       if (formData.mainImageFile) {
@@ -1506,7 +1508,9 @@ const AddProduct = () => {
                     </select>
                     {(selectedModule || sellerModule) === "plan_my_event" ? (
                       <p className="text-[10px] text-amber-700 font-semibold ml-1">
-                        Plan My Event: the price you enter is inclusive of all taxes. GST is not added separately to event bookings.
+                        {formData.gstType === "exclusive"
+                          ? "Plan My Event: GST Exclude - the HSN GST % is added on top of the price you enter."
+                          : "Plan My Event: GST Include - the price you enter is inclusive of all taxes. GST is not added separately to event bookings."}
                       </p>
                     ) : (
                       <p className="text-[10px] text-slate-500 font-medium ml-1">
@@ -1514,6 +1518,22 @@ const AddProduct = () => {
                       </p>
                     )}
                   </div>
+                  {(selectedModule || sellerModule) === "plan_my_event" && (
+                    <div className="space-y-1.5 flex flex-col">
+                      <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">
+                        GST Include / Exclude
+                      </label>
+                      <select
+                        value={formData.gstType}
+                        onChange={(e) =>
+                          setFormData({ ...formData, gstType: e.target.value })
+                        }
+                        className="w-full px-4 py-2.5 bg-slate-100 border-none rounded-md text-sm font-semibold outline-none ring-primary/5 focus:ring-2 transition-all cursor-pointer">
+                        <option value="inclusive">Include (GST in price)</option>
+                        <option value="exclusive">Exclude (GST added on price)</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

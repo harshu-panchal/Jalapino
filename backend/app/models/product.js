@@ -69,6 +69,12 @@ const productSchema = new mongoose.Schema(
             ref: "HSN",
             default: null,
         },
+        // Plan My Event: "inclusive" = GST already inside the price, "exclusive" = HSN GST is added on top of the price.
+        gstType: {
+            type: String,
+            enum: ["inclusive", "exclusive"],
+            default: "inclusive",
+        },
         headerId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Category",

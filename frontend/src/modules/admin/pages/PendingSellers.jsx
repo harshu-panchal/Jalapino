@@ -60,6 +60,9 @@ const PendingSellers = () => {
     const [permissions, setPermissions] = useState({
         retailEnabled: true,
         planMyEventEnabled: false,
+        bookingMode: 'online',
+        udharPaymentEnabled: false,
+        mixPaymentEnabled: false,
         eventDetailsEnabled: false,
         primaryContactEnabled: true,
         coupleContactEnabled: true,
@@ -137,6 +140,9 @@ const PendingSellers = () => {
                     setPermissions({
                         retailEnabled: s.retailEnabled ?? true,
                         planMyEventEnabled: s.planMyEventEnabled ?? false,
+                        bookingMode: s.bookingMode || 'online',
+                        udharPaymentEnabled: s.udharPaymentEnabled ?? false,
+                        mixPaymentEnabled: s.mixPaymentEnabled ?? false,
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         primaryContactEnabled: s.primaryContactEnabled ?? true,
                         coupleContactEnabled: s.coupleContactEnabled ?? true,
@@ -331,6 +337,9 @@ const PendingSellers = () => {
                     setPermissions({
                         retailEnabled: s.retailEnabled ?? true,
                         planMyEventEnabled: s.planMyEventEnabled ?? false,
+                        bookingMode: s.bookingMode || 'online',
+                        udharPaymentEnabled: s.udharPaymentEnabled ?? false,
+                        mixPaymentEnabled: s.mixPaymentEnabled ?? false,
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
                         accountRefundEnabled: s.accountRefundEnabled ?? false,
@@ -673,6 +682,9 @@ const PendingSellers = () => {
                                                 setPermissions({
                                                     retailEnabled: s.retailEnabled ?? true,
                                                     planMyEventEnabled: s.planMyEventEnabled ?? false,
+                                                    bookingMode: s.bookingMode || 'online',
+                                                    udharPaymentEnabled: s.udharPaymentEnabled ?? false,
+                                                    mixPaymentEnabled: s.mixPaymentEnabled ?? false,
                                                     eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                     sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
                                                     accountRefundEnabled: s.accountRefundEnabled ?? false,
@@ -769,6 +781,9 @@ const PendingSellers = () => {
                                                     setPermissions({
                                                         retailEnabled: s.retailEnabled ?? true,
                                                         planMyEventEnabled: s.planMyEventEnabled ?? false,
+                                                        bookingMode: s.bookingMode || 'online',
+                                                        udharPaymentEnabled: s.udharPaymentEnabled ?? false,
+                                                        mixPaymentEnabled: s.mixPaymentEnabled ?? false,
                                                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
                                                         accountRefundEnabled: s.accountRefundEnabled ?? false,
@@ -1048,6 +1063,36 @@ const PendingSellers = () => {
                                                         <p className="text-sm font-bold text-slate-500">No documents were submitted with this application.</p>
                                                     </div>
                                                 )}
+                                            </div>
+
+                                            {/* Booking Access: Offline / Online / Both (saved to DB right away) */}
+                                            <div className="bg-slate-50 rounded-xl p-5 border border-slate-100">
+                                                <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Booking Access</h5>
+                                                <p className="text-[10px] text-slate-500 font-medium mt-1 mb-3">Choose which booking this seller can use.</p>
+                                                <div className="grid grid-cols-3 gap-2">
+                                                    {[['offline', 'Offline Booking'], ['online', 'Online Booking'], ['both', 'Both']].map(([mode, label]) => (
+                                                        <button
+                                                            key={mode}
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                const prevMode = permissions.bookingMode || 'online';
+                                                                if (prevMode === mode) return;
+                                                                setPermissions(prev => ({ ...prev, bookingMode: mode }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { bookingMode: mode });
+                                                                    toast.success('Booking access updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, bookingMode: mode } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update booking access');
+                                                                    setPermissions(prev => ({ ...prev, bookingMode: prevMode }));
+                                                                }
+                                                            }}
+                                                            className={`px-2 py-2.5 rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-wide border transition-colors ${(permissions.bookingMode || 'online') === mode ? 'bg-violet-600 text-white border-violet-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-violet-300'}`}
+                                                        >
+                                                            {label}
+                                                        </button>
+                                                    ))}
+                                                </div>
                                             </div>
 
                                             <div className="bg-amber-50 rounded-xl p-6 border border-amber-100/50">
@@ -1814,6 +1859,42 @@ const PendingSellers = () => {
                                                                 } catch (err) {
                                                                     toast.error('Failed to update physical payment status');
                                                                     setPermissions(prev => ({ ...prev, physicalPaymentEnabled: !checked }));
+                                                                }
+                                                            }}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="Udhar Payment"
+                                                            description="Allow Udhar (credit) payment in offline booking only"
+                                                            checked={permissions.udharPaymentEnabled ?? false}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={async (e) => {
+                                                                const checked = e.target.checked;
+                                                                setPermissions(prev => ({ ...prev, udharPaymentEnabled: checked }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { udharPaymentEnabled: checked });
+                                                                    toast.success('Udhar payment updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, udharPaymentEnabled: checked } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update Udhar payment');
+                                                                    setPermissions(prev => ({ ...prev, udharPaymentEnabled: !checked }));
+                                                                }
+                                                            }}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="Mix Payment"
+                                                            description="Part cash + part online: offline booking, and online booking only after completed"
+                                                            checked={permissions.mixPaymentEnabled ?? false}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={async (e) => {
+                                                                const checked = e.target.checked;
+                                                                setPermissions(prev => ({ ...prev, mixPaymentEnabled: checked }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { mixPaymentEnabled: checked });
+                                                                    toast.success('Mix payment updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, mixPaymentEnabled: checked } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update Mix payment');
+                                                                    setPermissions(prev => ({ ...prev, mixPaymentEnabled: !checked }));
                                                                 }
                                                             }}
                                                         />

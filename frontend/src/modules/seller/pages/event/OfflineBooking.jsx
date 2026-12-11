@@ -19,7 +19,7 @@ const OfflineBooking = () => {
         const searchText = user?.shopName || user?.name || '';
         if (!myId || !searchText) { setStatus('error'); return undefined; }
         let cancelled = false;
-        axiosInstance.get('/events/sellers/search', { params: { q: searchText } })
+        axiosInstance.get('/events/sellers/search', { params: { q: searchText, offline: '1' } })
             .then((res) => {
                 if (cancelled) return;
                 const list = Array.isArray(res.data?.result) ? res.data.result : [];

@@ -6,6 +6,8 @@ import { resolveImageUrl } from '@/core/utils/imageUtils';
 import { getStoredAuthToken } from '@core/utils/authStorage';
 import { onNotificationNew } from '@core/services/orderSocket';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@core/context/AuthContext';
+import { useSettings } from '@core/context/SettingsContext';
 
 // Seller: Customization & Quotation requests (separate from event bookings).
 // Send the final quotation -> customer approves -> customer pays like a booking
@@ -40,6 +42,8 @@ const slotStartOf = (r) => {
 
 const SellerCustomizations = () => {
     const navigate = useNavigate();
+    const { user } = useAuth();
+    const { settings } = useSettings();
     const focusId = new URLSearchParams(window.location.search).get('id');
     const [items, setItems] = React.useState([]);
     const [loading, setLoading] = React.useState(true);
@@ -95,6 +99,101 @@ const SellerCustomizations = () => {
     };
     const saveCash = (r, part) => run(r, () => axiosInstance.put(`/customizations/seller/${r._id}/cod-paid`, part ? { part } : {}), 'Cash payment saved');
     const markCompleted = (r) => run(r, () => axiosInstance.put(`/customizations/seller/${r._id}/complete`), 'Marked as completed');
+
+    // Quotation PDF (download / print) for one customization request, from the same DB data shown on the card.
+    const handleQuotation = async (r, mode = 'download') => {
+        try {
+            const { jsPDF } = await import('jspdf');
+            const doc = new jsPDF('p', 'mm', 'a4');
+            const W = doc.internal.pageSize.getWidth();
+            const H = doc.internal.pageSize.getHeight();
+            const M = 14;
+            let y = 16;
+            const money = (v) => `Rs. ${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+            const ensure = (h) => { if (y + h > H - 16) { doc.addPage(); y = 16; } };
+            const line = () => { doc.setDrawColor(226, 232, 240); doc.line(M, y, W - M, y); y += 5; };
+            const heading = (t) => { ensure(10); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(88, 28, 135); doc.text(t.toUpperCase(), M, y); y += 6; doc.setTextColor(30, 41, 59); };
+            const row = (label, value) => {
+                if (!String(value ?? '').trim()) return;
+                const text = doc.splitTextToSize(String(value), W - M * 2 - 45);
+                ensure(text.length * 4.5 + 1);
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(`${label}:`, M, y);
+                doc.setFont('helvetica', 'normal'); doc.text(text, M + 45, y);
+                y += text.length * 4.5 + 0.5;
+            };
+            const d = r.details || {};
+            const total = Number(r.quotation?.amount) || 0;
+            const pct = Number(r.advancePaymentPercentage) || 0;
+            const [statusLabel] = STATUS[r.status] || [r.status];
+
+            // Header
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(185, 28, 28);
+            doc.text(settings?.appName || 'Jalpaino', M, y);
+            doc.setFontSize(12); doc.setTextColor(30, 41, 59);
+            doc.text('QUOTATION', W - M, y, { align: 'right' });
+            y += 6;
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(100, 116, 139);
+            doc.text(`Request ID: #${r.requestId || r._id}`, W - M, y, { align: 'right' });
+            y += 4.5;
+            const quotedAt = r.quotation?.sentAt || r.updatedAt || r.createdAt;
+            if (quotedAt) doc.text(`Quotation Date: ${new Date(quotedAt).toLocaleString('en-IN')}`, W - M, y, { align: 'right' });
+            y += 4.5;
+            if (statusLabel) doc.text(`Status: ${statusLabel}`, W - M, y, { align: 'right' });
+            y += 6; doc.setTextColor(30, 41, 59); line();
+
+            heading('Seller');
+            row('Name', user?.name);
+            row('Company Name', user?.shopName);
+            row('Mobile', user?.phone);
+            row('Address', user?.address);
+            row('GST Number', String(user?.gstNumber || '').trim());
+            y += 2; line();
+
+            heading('Customer');
+            row('Name', r.customer?.name);
+            row('Mobile', r.customer?.phone);
+            y += 2; line();
+
+            heading('Event & Customization Details');
+            if (r.eventDate) row('Booking Date', new Date(r.eventDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }));
+            row('Booking Time Slot', r.eventTime);
+            row('Decoration', d.decorationType);
+            row('Theme', d.theme);
+            if (d.colors?.length) row('Colors', d.colors.map(c => (getColorName(c) === c ? c : `${getColorName(c)} (${c})`)).join(', '));
+            if (Number(d.budget) > 0) row('Customer Budget', money(d.budget));
+            row('Customer Notes', d.notes);
+            y += 2; line();
+
+            heading('Quotation');
+            row('Quotation Note', r.quotation?.note);
+            ensure(16);
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+            doc.text('Quotation Amount', M, y); doc.text(money(total), W - M, y, { align: 'right' });
+            y += 6;
+            if (pct > 0) {
+                doc.setFontSize(10);
+                doc.text(`Advance (${pct}% required to confirm)`, M, y);
+                doc.text(money(Math.round((total * pct) / 100)), W - M, y, { align: 'right' });
+                y += 6;
+            }
+            y += 4;
+            ensure(10);
+            doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(100, 116, 139);
+            doc.text('This is a quotation for the customization request above.', M, y);
+
+            const fileName = `Quotation_${r.requestId || r._id}.pdf`;
+            if (mode === 'print') {
+                doc.autoPrint();
+                const win = window.open(doc.output('bloburl'), '_blank');
+                if (!win) doc.save(fileName); // popup blocked (e.g. mobile app) -> download instead
+            } else {
+                doc.save(fileName);
+            }
+        } catch (e) {
+            console.error('Quotation PDF failed:', e);
+            toast.error('Could not create the quotation. Please try again.');
+        }
+    };
 
     if (loading) return <div className="p-10 text-center text-slate-500 font-semibold">Loading…</div>;
 
@@ -174,6 +273,10 @@ const SellerCustomizations = () => {
                                         <p className="text-xs font-black text-indigo-900">Your Quotation: {rs(total)}{pct > 0 && r.paymentMode ? ` · Advance ${pct}% = ${rs(advance)}` : ''}</p>
                                         {r.quotation?.note && <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">{r.quotation.note}</p>}
                                         {r.status === 'REVISION_REQUESTED' && <p className="text-xs text-amber-700 mt-1">Customer revision request: {r.quotation?.revisionNote || 'No note provided'}</p>}
+                                        <div className="mt-2 grid grid-cols-2 gap-2">
+                                            <button type="button" onClick={() => handleQuotation(r, 'download')} className="rounded-lg bg-indigo-600 py-2 text-xs font-bold text-white active:scale-95 transition-transform">Download Quotation</button>
+                                            <button type="button" onClick={() => handleQuotation(r, 'print')} className="rounded-lg border border-indigo-200 bg-white py-2 text-xs font-bold text-indigo-700 active:scale-95 transition-transform">Print Quotation</button>
+                                        </div>
                                     </div>
                                 )}
 
