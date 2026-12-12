@@ -272,6 +272,7 @@ async function computeSellerStats(sellerOid, range) {
     detailedReports.push({
       id: eb.bookingId || String(eb._id).slice(-8).toUpperCase(),
       module: "Plan My Event",
+      source: eb.bookingSource === "OFFLINE" ? "Offline" : "Online",
       category: categoryName,
       customerName: contactName,
       customerPhone: contactPhone,

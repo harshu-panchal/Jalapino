@@ -130,6 +130,10 @@ const eventBookingSchema = new mongoose.Schema({
         enum: ['ONLINE', 'COD', 'PHYSICAL']
     },
     physicalPaymentRef: { type: String, trim: true },
+    // ONLINE = customer booked in the app (all old bookings); OFFLINE = seller panel "Offline Booking".
+    bookingSource: { type: String, enum: ['ONLINE', 'OFFLINE'], default: 'ONLINE', index: true },
+    // Offline booking only: the bill as the seller made it (charges, discount, TCS, round off, notes, payment split).
+    offlineBill: { type: mongoose.Schema.Types.Mixed },
     overallStatus: {
         type: String,
         enum: ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],

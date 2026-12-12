@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CelebrationIcon from '@mui/icons-material/Celebration';
@@ -50,8 +50,10 @@ const getProductPricing = (product) => {
 
     const totalAddOnExtra = fixedExtra + selectedClickBoxExtra;
 
-    const hasSalePrice = salePrice > 0 && salePrice < originalPrice;
-    const baseUnitPrice = hasSalePrice ? salePrice : originalPrice;
+    // Offline bill only: rate changed by the seller with the item EDIT (never set in online booking).
+    const hasRateOverride = product?.rateOverride !== undefined && product?.rateOverride !== null && Number.isFinite(Number(product.rateOverride));
+    const hasSalePrice = !hasRateOverride && salePrice > 0 && salePrice < originalPrice;
+    const baseUnitPrice = hasRateOverride ? Number(product.rateOverride) : (hasSalePrice ? salePrice : originalPrice);
     return { originalPrice, unitPrice: baseUnitPrice + totalAddOnExtra, baseUnitPrice, hasSalePrice, fixedExtra, selectedClickBoxExtra, totalAddOnExtra };
 };
 
@@ -111,6 +113,8 @@ const EventCheckoutPage = () => {
     const backPath = isOfflineBooking ? '/seller/offline-booking' : '/plan-my-event';
     const state = routeState || readSavedCheckoutState(isOfflineBooking ? 'jalapino_offline_event_checkout' : CHECKOUT_STATE_KEY);
     const offlineCustomer = isOfflineBooking ? (state?.offlineCustomer || {}) : null;
+    // Offline Booking Mode OFF: the advance payment (token) is hidden too.
+    const offlineEventDetailsOff = isOfflineBooking && Boolean(state?.offlineEventDetailsOff);
     const navigate = useNavigate();
     const { settings } = useSettings();
     const { user, isAuthenticated } = useAuth();
@@ -120,7 +124,26 @@ const EventCheckoutPage = () => {
     const selectedSeller = state?.selectedSeller;
     const selectedPackage = state?.selectedPackage;
     const selectedShop = state?.selectedShop;
-    const selectedProducts = Array.isArray(state?.selectedProducts) ? state.selectedProducts : [];
+    const stateProducts = Array.isArray(state?.selectedProducts) ? state.selectedProducts : [];
+    // Offline: bill values kept when the seller went to "Edit Quotation Details" and came back.
+    const [savedBill] = useState(() => {
+        if (!isOfflineBooking) return null;
+        try { return JSON.parse(sessionStorage.getItem('jalapino_offline_quotation_bill') || 'null'); } catch { return null; }
+    });
+    useEffect(() => { if (isOfflineBooking) sessionStorage.removeItem('jalapino_offline_quotation_bill'); }, []);
+    // Offline bill: item EDIT (Qty / Rate) like the billing app. Online booking never uses this.
+    const billItemKey = (p) => `${p?._id}|${p?.selectedVariant?.sku || p?.selectedVariant?.name || ''}`;
+    const [billItemEdits, setBillItemEdits] = useState(() => (savedBill?.itemRates && typeof savedBill.itemRates === 'object' ? savedBill.itemRates : {}));
+    const [billEditingKey, setBillEditingKey] = useState(null);
+    const selectedProducts = isOfflineBooking
+        ? stateProducts.map((p) => {
+            const e = billItemEdits[billItemKey(p)];
+            if (!e) return p;
+            const q = parseFloat(e.qty);
+            const r = parseFloat(e.rate);
+            return { ...p, ...(Number.isFinite(q) && q > 0 ? { quantity: q } : {}), ...(Number.isFinite(r) && r >= 0 ? { rateOverride: r } : {}) };
+        })
+        : stateProducts;
 
     useEffect(() => {
         if (!eventData || !selectedCategories || !selectedSeller) {
@@ -157,11 +180,13 @@ const EventCheckoutPage = () => {
     const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
     const toNum = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : 0; };
     const fmt2 = (v) => round2(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const [billCharges, setBillCharges] = useState([]); // [{ id, name, amount, gst }]
-    const [billDiscount, setBillDiscount] = useState({ type: 'percent', value: '' }); // the field the seller typed in
-    const [billRoundOff, setBillRoundOff] = useState({ sign: 1, value: '' });
-    const [billTcs, setBillTcs] = useState({ on: false, percent: '' });
-    const [billRemarks, setBillRemarks] = useState('');
+    const [billCharges, setBillCharges] = useState(() => (Array.isArray(savedBill?.charges) ? savedBill.charges : [])); // [{ id, name, amount, gst }]
+    const [billDiscount, setBillDiscount] = useState(() => savedBill?.discount || { type: 'percent', value: '' }); // the field the seller typed in
+    const [billRoundOff, setBillRoundOff] = useState(() => savedBill?.roundOff || { sign: 1, value: '' });
+    const [billTcs, setBillTcs] = useState(() => savedBill?.tcs || { on: false, percent: '' });
+    const [billRemarks, setBillRemarks] = useState(() => savedBill?.remarks || '');
+    // Which rows are open (the "+ Discount / + Round Off / + Notes" links); open again when coming back with a value.
+    const [billOpen, setBillOpen] = useState(() => ({ discount: Boolean(savedBill?.discount?.value), roundOff: Boolean(savedBill?.roundOff?.value), notes: Boolean(savedBill?.remarks) }));
     const billChargeRows = billCharges.map(c => {
         const amount = round2(toNum(c.amount));
         const gstAmount = round2((amount * (Number(c.gst) || 0)) / 100);
@@ -178,7 +203,7 @@ const EventCheckoutPage = () => {
     const billRoundOffAmount = round2(billRoundOff.sign * toNum(billRoundOff.value));
     const billGrandTotal = Math.max(0, round2(billAfterDiscount + billTcsAmount + billRoundOffAmount));
     // Udhar (credit) payment: only when the admin turned it ON for this seller (DB). Received now + Udhar balance = total.
-    const [billUdhar, setBillUdhar] = useState({ on: false, received: '' });
+    const [billUdhar, setBillUdhar] = useState(() => savedBill?.udhar || { on: false, received: '' });
     // Offline: the logged-in seller's profile is loaded fresh from the DB on every page load,
     // so an admin ON/OFF shows after a refresh of this page (no need to start the booking again).
     const udharAllowed = isOfflineBooking && Boolean(user?.udharPaymentEnabled ?? selectedSeller?.udharPaymentEnabled);
@@ -187,17 +212,129 @@ const EventCheckoutPage = () => {
     const billUdharAmount = billUdharOn ? round2(billGrandTotal - billReceived) : 0;
     // Mix payment (admin ON for this seller, DB): the amount paid now is split into Cash + Online.
     // With Udhar ON, only the 'Received Now' part is split; the rest stays Udhar.
-    const [billMix, setBillMix] = useState({ on: false, cash: '' });
-    const mixAllowed = isOfflineBooking && Boolean(user?.mixPaymentEnabled ?? selectedSeller?.mixPaymentEnabled);
+    const [billMix, setBillMix] = useState(() => savedBill?.mix || { on: false, cash: '' });
+    // Offline payment options from the admin Payment Options (seller profile, DB): Online = Razorpay ON, Cash = COD ON.
+    const razorpayAllowed = isOfflineBooking && (user?.acceptsRazorpay ?? selectedSeller?.acceptsRazorpay) !== false;
+    const cashAllowed = isOfflineBooking && ((user?.acceptsCOD ?? selectedSeller?.acceptsCOD) !== false || !razorpayAllowed);
+    // Mix = part Cash + part Razorpay, so Cash and Razorpay must both be allowed too.
+    const mixAllowed = isOfflineBooking && Boolean(user?.mixPaymentEnabled ?? selectedSeller?.mixPaymentEnabled) && razorpayAllowed && cashAllowed;
     const billMixOn = mixAllowed && billMix.on;
     const billPayNow = billUdharOn ? billReceived : billGrandTotal;
     const billMixCash = billMixOn ? Math.min(billPayNow, round2(toNum(billMix.cash))) : 0;
     const billMixOnline = billMixOn ? round2(billPayNow - billMixCash) : 0;
+    // Received Amount payment mode (Cash / Online; Mix only when the admin turned Mix ON).
+    const [billPayMode, setBillPayMode] = useState(() => (savedBill?.payMode === 'Online' ? 'Online' : 'Cash'));
+    const billPayModeShown = !razorpayAllowed ? 'Cash' : (!cashAllowed ? 'Online' : (billPayMode === 'Online' ? 'Online' : 'Cash'));
+    const [receivedOpen, setReceivedOpen] = useState(true);
+    // Online part is collected with Razorpay (admin account); then the booking is saved in the DB (bookingSource OFFLINE).
+    const billOnlineDue = billMixOn ? billMixOnline : (billPayModeShown === 'Online' ? billReceived : 0);
+    const [rzpPaid, setRzpPaid] = useState(null); // { razorpay_order_id, razorpay_payment_id, razorpay_signature, amount }
+    const [rzpLoading, setRzpLoading] = useState(false);
+    const [savedBooking, setSavedBooking] = useState(() => (isOfflineBooking ? state?.offlineSavedBooking || null : null));
+    const savingRef = useRef(false);
+    const rzpOk = !(billOnlineDue > 0) || (rzpPaid && Math.abs(Number(rzpPaid.amount) - billOnlineDue) < 0.01);
+    // After Razorpay payment / save the bill can't be changed (amounts must match the DB).
+    const billLocked = Boolean(rzpPaid) || Boolean(savedBooking);
+    const handleOfflineRazorpay = async () => {
+        if (rzpLoading || !(billOnlineDue > 0) || rzpPaid) return;
+        if (!window.Razorpay) { toast.error('Razorpay could not load. Please check the internet and refresh.'); return; }
+        setRzpLoading(true);
+        try {
+            const res = await axiosInstance.post('/seller/offline-bookings/razorpay/create', { amount: billOnlineDue });
+            const order = res?.data?.result;
+            if (!order?.id) throw new Error('Could not start Razorpay payment');
+            const amount = billOnlineDue;
+            const rzp = new window.Razorpay({
+                key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
+                amount: order.amount,
+                currency: order.currency,
+                order_id: order.id,
+                name: selectedSeller?.shopName || 'Jalapino',
+                description: `Offline booking - ${offlineCustomer?.name || ''}`,
+                prefill: { name: offlineCustomer?.name || '', contact: offlineCustomer?.mobile || '' },
+                theme: { color: '#4338ca' },
+                handler: (response) => {
+                    setRzpPaid({ ...response, amount });
+                    toast.success(`₹${fmt2(amount)} received with Razorpay`);
+                },
+                modal: { ondismiss: () => toast.info('Razorpay payment cancelled') },
+            });
+            rzp.on('payment.failed', (r) => toast.error(r?.error?.description || 'Razorpay payment failed'));
+            rzp.open();
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || 'Could not start Razorpay payment');
+        } finally {
+            setRzpLoading(false);
+        }
+    };
+    // Bill (Generate / Download / Print) = the booking is saved once in the DB; later clicks use the same booking.
+    const ensureOfflineBookingSaved = async () => {
+        if (savedBooking) return savedBooking;
+        if (savingRef.current) return null;
+        if (!rzpOk) { toast.error(`Please collect the online amount ₹${fmt2(billOnlineDue)} with Razorpay first.`); return null; }
+        savingRef.current = true;
+        try {
+            const res = await axiosInstance.post('/seller/offline-bookings', {
+                offlineCustomer,
+                eventData,
+                selectedCategories,
+                selectedShop,
+                selectedProducts: selectedProducts.map((p) => {
+                    const pr = getProductPricing(p);
+                    return { productId: p._id, quantity: Number(p.quantity || 1), price: pr.baseUnitPrice, addOnTotal: pr.totalAddOnExtra, selectedVariant: p.selectedVariant || null, selectedAddOns: p.selectedAddOns || [], selectedColors: p.selectedColors || [] };
+                }),
+                bill: { charges: billCharges, discount: billDiscount, tcs: billTcs, roundOff: billRoundOff, remarks: billRemarks, grandTotal: billGrandTotal },
+                payment: { udhar: billUdharOn, received: billReceived, mode: billPayModeShown, mix: billMixOn, cash: billMixCash, razorpay: billOnlineDue > 0 ? rzpPaid : null },
+            });
+            const booking = res?.data?.result;
+            if (!booking?._id) throw new Error('Could not save the booking');
+            const savedRef = { _id: booking._id, bookingId: booking.bookingId };
+            setSavedBooking(savedRef);
+            try {
+                // Next offline booking starts fresh; a refresh of this page won't save it twice.
+                sessionStorage.removeItem(`jalapino_offline_event_products_${selectedSeller?._id || 'seller'}`);
+                const next = { ...(state || {}), offlineSavedBooking: savedRef };
+                sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(next));
+                navigate(pathname, { replace: true, state: next });
+            } catch { /* storage blocked */ }
+            toast.success(`Booking ${booking.bookingId} saved`);
+            return savedRef;
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || 'Could not save the booking');
+            return null;
+        } finally {
+            savingRef.current = false;
+        }
+    };
+    // Offline: after "Generate Quotation" an Edit button opens the offline booking page with the same details.
+    const [quotationGenerated, setQuotationGenerated] = useState(false);
+    const handleEditQuotation = () => {
+        try {
+            sessionStorage.setItem('jalapino_offline_quotation_edit', '1');
+            const itemRates = {};
+            Object.entries(billItemEdits).forEach(([k, e]) => { if (Number.isFinite(parseFloat(e?.rate))) itemRates[k] = { rate: e.rate }; });
+            sessionStorage.setItem('jalapino_offline_quotation_bill', JSON.stringify({ charges: billCharges, discount: billDiscount, roundOff: billRoundOff, tcs: billTcs, remarks: billRemarks, udhar: billUdhar, mix: billMix, payMode: billPayMode, itemRates }));
+            // Qty changed with the item EDIT shows on the offline booking page too.
+            const productsKey = `jalapino_offline_event_products_${selectedSeller?._id || 'seller'}`;
+            const savedItems = JSON.parse(sessionStorage.getItem(productsKey) || 'null');
+            if (Array.isArray(savedItems)) {
+                sessionStorage.setItem(productsKey, JSON.stringify(savedItems.map((item) => {
+                    const e = billItemEdits[`${item.productId}|${item.selectedVariant?.sku || item.selectedVariant?.name || ''}`];
+                    const q = parseFloat(e?.qty);
+                    return Number.isFinite(q) && q > 0 ? { ...item, quantity: q } : item;
+                })));
+            }
+        } catch { /* storage blocked */ }
+        navigate(backPath);
+    };
 
     // Tax Invoice PDF (download / print). Item GST % comes from the product HSN (DB, /hsn/active);
     // Include: tax = amount - amount / (1 + GST%); Exclude: tax = GST% on top of the price. Totals are the same as the screen.
     const handleBill = async (mode = 'download') => {
         try {
+            // Generate / Download / Print Bill -> booking saved in the DB first (quotation is not saved).
+            const savedForBill = mode === 'quotation' ? null : await ensureOfflineBookingSaved();
+            if (mode !== 'quotation' && !savedForBill) return;
             const { jsPDF } = await import('jspdf');
             let hsnRates = {};
             try {
@@ -240,8 +377,10 @@ const EventCheckoutPage = () => {
                 return `${words(rupees)} Rupees${paise ? ` and ${two(paise)} Paise` : ''}`;
             };
 
+            // Quotation: same layout, titled QUOTATION (no payment rows).
+            const isQuote = mode === 'quotation';
             const now = new Date();
-            const billNo = `BILL-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-6)}`;
+            const billNo = savedForBill?.bookingId || `${isQuote ? 'QUO' : 'BILL'}-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-6)}`;
 
             // Lines: products (GST from HSN; Include = inside the price, Exclude = added on top) + additional charges (amount + GST)
             const lines = selectedProducts.map((product) => {
@@ -260,7 +399,7 @@ const EventCheckoutPage = () => {
                 };
             });
             if (baseAmount > 0) lines.push({ name: selectedPackage ? `${selectedPackage.template?.packageName || 'Package'}` : 'Budget', qty: '1', qtyNum: 1, rate: baseAmount, tax: 0, gst: 0, amount: round2(baseAmount), taxable: round2(baseAmount) });
-            billChargeRows.forEach(c => lines.push({ name: String(c.name || '').trim() || 'Additional Charge', qty: '1', qtyNum: 1, rate: c.amount, tax: c.gstAmount, gst: Number(c.gst) || 0, amount: c.total, taxable: c.amount }));
+            billChargeRows.filter(c => c.amount > 0).forEach(c => lines.push({ name: String(c.name || '').trim() || 'Additional Charge', qty: '1', qtyNum: 1, rate: c.amount, tax: c.gstAmount, gst: Number(c.gst) || 0, amount: c.total, taxable: c.amount }));
             const totalQty = lines.reduce((s, l) => s + l.qtyNum, 0);
             const totalTax = round2(lines.reduce((s, l) => s + l.tax, 0));
             const totalAmountLines = round2(lines.reduce((s, l) => s + l.amount, 0));
@@ -270,12 +409,14 @@ const EventCheckoutPage = () => {
 
             // ── Header ──
             doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(0, 0, 0);
-            doc.text('TAX INVOICE', M, y);
-            const tw = doc.getTextWidth('TAX INVOICE');
+            doc.text(isQuote ? 'QUOTATION' : 'TAX INVOICE', M, y);
+            const tw = doc.getTextWidth(isQuote ? 'QUOTATION' : 'TAX INVOICE');
             doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 130);
-            const tag = 'ORIGINAL FOR RECIPIENT';
-            doc.setDrawColor(120, 120, 130); doc.rect(M + tw + 3, y - 3.6, doc.getTextWidth(tag) + 4, 5);
-            doc.text(tag, M + tw + 5, y);
+            if (!isQuote) {
+                const tag = 'ORIGINAL FOR RECIPIENT';
+                doc.setDrawColor(120, 120, 130); doc.rect(M + tw + 3, y - 3.6, doc.getTextWidth(tag) + 4, 5);
+                doc.text(tag, M + tw + 5, y);
+            }
             y += 10;
             doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
             doc.text(String(selectedSeller?.shopName || selectedSeller?.name || ''), M, y);
@@ -292,11 +433,11 @@ const EventCheckoutPage = () => {
             doc.setFillColor(0, 0, 0); doc.rect(M, y, W - M * 2, 2, 'F'); y += 2;
             doc.setFillColor(229, 229, 229); doc.rect(M, y, W - M * 2, 10, 'F');
             doc.setFontSize(9.5);
-            doc.setFont('helvetica', 'bold'); doc.text('Invoice No.:', M + 4, y + 6.3);
-            doc.setFont('helvetica', 'normal'); doc.text(billNo, M + 26, y + 6.3);
+            doc.setFont('helvetica', 'bold'); doc.text(isQuote ? 'Quotation No.:' : 'Invoice No.:', M + 4, y + 6.3);
+            doc.setFont('helvetica', 'normal'); doc.text(billNo, M + (isQuote ? 29 : 26), y + 6.3);
             const dateText = now.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
             doc.text(dateText, W - M - 4, y + 6.3, { align: 'right' });
-            doc.setFont('helvetica', 'bold'); doc.text('Invoice Date:', W - M - 4 - doc.getTextWidth(dateText) - 2, y + 6.3, { align: 'right' });
+            doc.setFont('helvetica', 'bold'); doc.text(isQuote ? 'Quotation Date:' : 'Invoice Date:', W - M - 4 - doc.getTextWidth(dateText) - 2, y + 6.3, { align: 'right' });
             y += 16;
 
             // ── Bill To / Ship To ──
@@ -324,6 +465,30 @@ const EventCheckoutPage = () => {
             ].filter(Boolean);
             eventLines.forEach(t => { doc.text(t, colX, yR); yR += 4.5; });
             y = Math.max(yL, yR) + 4;
+
+            // ── Event details: every field the seller filled (same rows as "Your Event Details" on the screen) ──
+            const detailRows = [
+                ...getEventDetailRows(eventData?.eventInfo || {}),
+                ...(Array.isArray(eventData?.multipleEvents) && eventData.multipleEvents.length > 0
+                    ? eventData.multipleEvents.filter(item => String(item?.remarks || '').trim()).map(item => [`Remarks (${fmtDate(item.date)})`, String(item.remarks).trim()])
+                    : (String(eventData?.remarks || '').trim() ? [['Event Remarks', String(eventData.remarks).trim()]] : [])),
+            ];
+            if (detailRows.length > 0) {
+                ensure(12);
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+                doc.text('EVENT DETAILS', M, y); y += 5.5;
+                doc.setFontSize(9);
+                const colW = (W - M * 2) / 2;
+                for (let i = 0; i < detailRows.length; i += 2) {
+                    const pair = detailRows.slice(i, i + 2).map(([label, value]) => doc.splitTextToSize(`${label}: ${value}`, colW - 6));
+                    const h = Math.max(...pair.map(p => p.length)) * 4.3;
+                    ensure(h + 1);
+                    doc.setFont('helvetica', 'normal');
+                    pair.forEach((p, idx) => doc.text(p, idx === 0 ? M : M + colW + 4, y));
+                    y += h;
+                }
+                y += 4;
+            }
 
             // ── Items table ──
             const cQty = M + 105; const cRate = M + 130; const cTax = M + 155; const cAmt = W - M - 2;
@@ -387,16 +552,17 @@ const EventCheckoutPage = () => {
             doc.setDrawColor(120, 120, 120); doc.line(rLabel - 45, yr - 2.5, rVal, yr - 2.5); yr += 2;
             sumRow('Total Amount', money(billGrandTotal), true);
             doc.line(rLabel - 45, yr - 2.5, rVal, yr - 2.5); yr += 2;
-            if (billUdharOn) {
-                sumRow('Received', money(billReceived));
-                sumRow('Udhar (Balance)', money(billUdharAmount), true);
-            }
-            if (billMixOn) {
-                sumRow('Paid in Cash', money(billMixCash));
-                sumRow('Paid Online', money(billMixOnline));
+            if (!isQuote) {
+                sumRow(billMixOn ? 'Received' : `Received (${billPayModeShown})`, money(billReceived));
+                if (billMixOn) {
+                    sumRow('Paid in Cash', money(billMixCash));
+                    sumRow('Paid Online', money(billMixOnline));
+                }
+                if (rzpPaid?.razorpay_payment_id) sumRow('Razorpay Ref', String(rzpPaid.razorpay_payment_id));
+                if (billUdharOn) sumRow('Balance Amount', money(billUdharAmount), true);
             }
             const advancePercent = Number(selectedSeller?.advancePaymentPercentage);
-            if (selectedSeller?.advanceBookingEnabled && advancePercent > 0) {
+            if (!offlineEventDetailsOff && selectedSeller?.advanceBookingEnabled && advancePercent > 0) {
                 sumRow(`Advance Token (${advancePercent}%)`, money(Math.round((totalAmount * advancePercent) / 100)));
             }
             yr += 4;
@@ -415,8 +581,13 @@ const EventCheckoutPage = () => {
                 doc.text(r, lx, yl); yl += r.length * 4.5;
             }
 
-            const fileName = `Bill_${billNo}.pdf`;
-            if (mode === 'print') {
+            const fileName = `${isQuote ? 'Quotation' : 'Bill'}_${billNo}.pdf`;
+            if (isQuote || mode === 'generate') {
+                // Generate Quotation / Generate Bill: open to view (popup blocked, e.g. mobile app -> download).
+                const win = window.open(doc.output('bloburl'), '_blank');
+                if (!win) doc.save(fileName);
+                if (isQuote) setQuotationGenerated(true);
+            } else if (mode === 'print') {
                 doc.autoPrint();
                 const win = window.open(doc.output('bloburl'), '_blank');
                 if (!win) doc.save(fileName); // popup blocked (e.g. mobile app) -> download instead
@@ -784,7 +955,7 @@ const EventCheckoutPage = () => {
                                 const isAdvanceEnabled = Boolean(selectedSeller?.advanceBookingEnabled);
                                 const sellerPercent = Number(selectedSeller?.advancePaymentPercentage);
 
-                                if (!isAdvanceEnabled || isNaN(sellerPercent) || sellerPercent <= 0) return null;
+                                if (offlineEventDetailsOff || !isAdvanceEnabled || isNaN(sellerPercent) || sellerPercent <= 0) return null;
 
                                 const advancePercent = sellerPercent;
 
@@ -810,23 +981,63 @@ const EventCheckoutPage = () => {
                         <div className="bg-white p-5 rounded-2xl shadow-sm border border-purple-100 space-y-4">
                             <h2 className="font-bold text-lg text-slate-800 border-b pb-2 flex items-center gap-2"><span>🧾</span> Bill / Invoice</h2>
 
+                            {/* After Razorpay payment / save the bill is locked (amounts must match the saved booking). */}
+                            <fieldset disabled={billLocked} className="m-0 min-w-0 space-y-4 border-0 p-0">
+                            {/* Items: Qty x Rate with EDIT (change Qty / Rate here, like the billing app) */}
+                            <div className="divide-y divide-slate-100">
+                                {selectedProducts.map((product, idx) => {
+                                    const key = billItemKey(product);
+                                    const quantity = Number(product.quantity || 1);
+                                    const pricing = getProductPricing(product);
+                                    const lineBase = round2((pricing.baseUnitPrice * quantity) + pricing.totalAddOnExtra);
+                                    const lineGst = getProductGst(product, lineBase);
+                                    const lineAmount = round2(lineBase + lineGst.gstAmount);
+                                    const editing = billEditingKey === key;
+                                    const edit = billItemEdits[key] || {};
+                                    const setEdit = (field, value) => setBillItemEdits(prev => ({ ...prev, [key]: { ...(prev[key] || {}), [field]: value } }));
+                                    return (
+                                        <div key={`${key}-${idx}`} className="py-2.5">
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-semibold text-slate-800 break-words">{product.name || 'Item'}{product.selectedVariant?.name ? ` (${product.selectedVariant.name})` : ''}</p>
+                                                    <p className="mt-0.5 flex gap-6 text-[11px] text-slate-500"><span>Qty x Rate</span><span>{quantity} PCS x {fmt2(pricing.baseUnitPrice)}</span></p>
+                                                    {(pricing.totalAddOnExtra > 0 || lineGst.gstAmount > 0) && (
+                                                        <p className="text-[10px] text-slate-400">{pricing.totalAddOnExtra > 0 ? `+ Add-ons ₹${fmt2(pricing.totalAddOnExtra)} ` : ''}{lineGst.gstAmount > 0 ? `+ GST ${lineGst.gstPercentage}% ₹${fmt2(lineGst.gstAmount)}` : ''}</p>
+                                                    )}
+                                                </div>
+                                                <div className="flex shrink-0 flex-col items-end gap-1">
+                                                    <span className="text-sm font-bold text-slate-800">₹{fmt2(lineAmount)}</span>
+                                                    <button type="button" onClick={() => setBillEditingKey(editing ? null : key)} className="rounded-full border border-slate-200 px-3 py-0.5 text-[11px] font-bold text-indigo-600">{editing ? 'DONE' : 'EDIT'}</button>
+                                                </div>
+                                            </div>
+                                            {editing && (
+                                                <div className="mt-2 flex items-center gap-2">
+                                                    <label className="flex-1 text-[11px] font-semibold text-slate-500">Qty
+                                                        <input type="number" min="1" step="1" inputMode="decimal" value={edit.qty ?? quantity} onChange={(e) => setEdit('qty', e.target.value)} className="mt-0.5 w-full border-b border-slate-300 bg-transparent py-1 text-sm text-slate-800 outline-none focus:border-indigo-500" />
+                                                    </label>
+                                                    <label className="flex-1 text-[11px] font-semibold text-slate-500">Rate (₹)
+                                                        <input type="number" min="0" step="0.01" inputMode="decimal" value={edit.rate ?? pricing.baseUnitPrice} onChange={(e) => setEdit('rate', e.target.value)} className="mt-0.5 w-full border-b border-slate-300 bg-transparent py-1 text-sm text-slate-800 outline-none focus:border-indigo-500" />
+                                                    </label>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
                             <div className="flex justify-between text-sm">
-                                <span className="text-slate-500">Item Total (incl. taxes)</span>
+                                <span className="font-semibold text-slate-700">Item Subtotal</span>
                                 <span className="font-semibold text-slate-800">₹{fmt2(totalAmount)}</span>
                             </div>
 
-                            {/* Additional charges */}
-                            <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">Add Additional Charges</span>
-                                    <button type="button" onClick={() => setBillCharges(prev => [...prev, { id: Date.now(), name: '', amount: '', gst: 0 }])} className="h-7 w-7 rounded-full bg-purple-600 text-white text-lg leading-none font-bold">+</button>
-                                </div>
+                            <div className="-mx-5 space-y-3 bg-indigo-50/50 px-5 py-3">
+                                {/* Additional charges */}
                                 {billChargeRows.map((c) => (
                                     <div key={c.id} className="flex items-center gap-2">
                                         <button type="button" onClick={() => setBillCharges(prev => prev.filter(x => x.id !== c.id))} className="h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
-                                        <input type="text" value={billCharges.find(x => x.id === c.id)?.name || ''} onChange={(e) => setBillCharges(prev => prev.map(x => x.id === c.id ? { ...x, name: e.target.value } : x))} placeholder="Charge name" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-2 text-sm outline-none focus:border-purple-400" />
-                                        <input type="number" min="0" step="0.01" inputMode="decimal" value={billCharges.find(x => x.id === c.id)?.amount ?? ''} onChange={(e) => setBillCharges(prev => prev.map(x => x.id === c.id ? { ...x, amount: e.target.value } : x))} placeholder="₹" className="w-20 sm:w-24 rounded-lg border border-slate-200 px-2 py-2 text-sm outline-none focus:border-purple-400" />
-                                        <select value={c.gst} onChange={(e) => setBillCharges(prev => prev.map(x => x.id === c.id ? { ...x, gst: Number(e.target.value) } : x))} className="w-20 sm:w-24 rounded-lg border border-slate-200 px-1 py-2 text-xs outline-none focus:border-purple-400">
+                                        <input type="text" value={billCharges.find(x => x.id === c.id)?.name || ''} onChange={(e) => setBillCharges(prev => prev.map(x => x.id === c.id ? { ...x, name: e.target.value } : x))} placeholder="Charge name" className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm outline-none focus:border-purple-400" />
+                                        <input type="number" min="0" step="0.01" inputMode="decimal" value={billCharges.find(x => x.id === c.id)?.amount ?? ''} onChange={(e) => setBillCharges(prev => prev.map(x => x.id === c.id ? { ...x, amount: e.target.value } : x))} placeholder="₹" className="w-20 sm:w-24 rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm outline-none focus:border-purple-400" />
+                                        <select value={c.gst} onChange={(e) => setBillCharges(prev => prev.map(x => x.id === c.id ? { ...x, gst: Number(e.target.value) } : x))} className="w-20 sm:w-24 rounded-lg border border-slate-200 bg-white px-1 py-2 text-xs outline-none focus:border-purple-400">
                                             {[0, 5, 12, 18, 28].map(g => <option key={g} value={g}>GST {g}%</option>)}
                                         </select>
                                     </div>
@@ -836,86 +1047,106 @@ const EventCheckoutPage = () => {
                                         <span>Charges incl. GST</span><span className="font-semibold text-slate-700">₹{fmt2(billChargesTotal)}</span>
                                     </div>
                                 )}
-                            </div>
-
-                            {/* Discount after tax: % or ₹ (the other is calculated) */}
-                            <div className="flex items-center gap-2">
-                                <span className="flex-1 text-sm text-slate-600">Discount After Tax</span>
-                                <div className="relative w-20 sm:w-24">
-                                    <input type="number" min="0" max="100" step="0.01" inputMode="decimal" value={billDiscount.type === 'percent' ? billDiscount.value : (billDiscountAmount > 0 ? billDiscountPercent : '')} onChange={(e) => setBillDiscount({ type: 'percent', value: e.target.value })} placeholder="0" className="w-full rounded-lg border border-slate-200 py-2 pl-2 pr-6 text-sm outline-none focus:border-purple-400" />
-                                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
-                                </div>
-                                <div className="relative w-24 sm:w-28">
-                                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
-                                    <input type="number" min="0" step="0.01" inputMode="decimal" value={billDiscount.type === 'amount' ? billDiscount.value : (billDiscountAmount > 0 ? billDiscountAmount : '')} onChange={(e) => setBillDiscount({ type: 'amount', value: e.target.value })} placeholder="0" className="w-full rounded-lg border border-slate-200 py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
-                                </div>
-                            </div>
-
-                            {/* Round off: - / + */}
-                            <div className="flex items-center gap-2">
-                                <span className="flex-1 text-sm text-slate-600">Round Off</span>
-                                <div className="flex rounded-full bg-slate-100 p-0.5">
-                                    {[[-1, '−'], [1, '+']].map(([s, l]) => (
-                                        <button key={s} type="button" onClick={() => setBillRoundOff(prev => ({ ...prev, sign: s }))} className={`h-7 w-9 rounded-full text-sm font-black ${billRoundOff.sign === s ? 'bg-purple-600 text-white' : 'text-slate-600'}`}>{l}</button>
-                                    ))}
-                                </div>
-                                <div className="relative w-24 sm:w-28">
-                                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
-                                    <input type="number" min="0" step="0.01" inputMode="decimal" value={billRoundOff.value} onChange={(e) => setBillRoundOff(prev => ({ ...prev, value: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
-                                </div>
-                            </div>
-
-                            {/* Apply TCS */}
-                            {billTcs.on ? (
-                                <div className="flex items-center gap-2">
-                                    <button type="button" onClick={() => setBillTcs({ on: false, percent: '' })} className="h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
-                                    <span className="flex-1 text-sm text-slate-600">TCS</span>
-                                    <div className="relative w-20 sm:w-24">
-                                        <input type="number" min="0" max="100" step="0.01" inputMode="decimal" value={billTcs.percent} onChange={(e) => setBillTcs(prev => ({ ...prev, percent: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 py-2 pl-2 pr-6 text-sm outline-none focus:border-purple-400" />
-                                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
-                                    </div>
-                                    <span className="w-24 sm:w-28 text-right text-sm font-semibold text-slate-800">₹{fmt2(billTcsAmount)}</span>
-                                </div>
-                            ) : (
                                 <div className="text-right">
-                                    <button type="button" onClick={() => setBillTcs({ on: true, percent: '' })} className="text-sm font-bold text-purple-700">+ Apply TCS</button>
+                                    <button type="button" onClick={() => setBillCharges(prev => [...prev, { id: Date.now(), name: '', amount: '', gst: 0 }])} className="text-sm font-bold text-indigo-700">+ Additional Charges</button>
                                 </div>
-                            )}
 
-                            {/* Remarks */}
-                            <textarea rows={2} value={billRemarks} onChange={(e) => setBillRemarks(e.target.value)} placeholder="Remarks / notes for the bill" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-purple-400" />
+                                {/* Discount after tax: % or ₹ (the other is calculated) */}
+                                {billOpen.discount ? (
+                                    <div className="flex items-center gap-2">
+                                        <button type="button" onClick={() => { setBillDiscount({ type: 'percent', value: '' }); setBillOpen(prev => ({ ...prev, discount: false })); }} className="h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+                                        <span className="flex-1 text-sm text-slate-600">Discount After Tax</span>
+                                        <div className="relative w-20 sm:w-24">
+                                            <input type="number" min="0" max="100" step="0.01" inputMode="decimal" value={billDiscount.type === 'percent' ? billDiscount.value : (billDiscountAmount > 0 ? billDiscountPercent : '')} onChange={(e) => setBillDiscount({ type: 'percent', value: e.target.value })} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-2 pr-6 text-sm outline-none focus:border-purple-400" />
+                                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+                                        </div>
+                                        <div className="relative w-24 sm:w-28">
+                                            <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
+                                            <input type="number" min="0" step="0.01" inputMode="decimal" value={billDiscount.type === 'amount' ? billDiscount.value : (billDiscountAmount > 0 ? billDiscountAmount : '')} onChange={(e) => setBillDiscount({ type: 'amount', value: e.target.value })} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="text-right">
+                                        <button type="button" onClick={() => setBillOpen(prev => ({ ...prev, discount: true }))} className="text-sm font-bold text-indigo-700">+ Discount</button>
+                                    </div>
+                                )}
+
+                                {/* Round off: - / + */}
+                                {billOpen.roundOff ? (
+                                    <div className="flex items-center gap-2">
+                                        <button type="button" onClick={() => { setBillRoundOff({ sign: 1, value: '' }); setBillOpen(prev => ({ ...prev, roundOff: false })); }} className="h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+                                        <span className="flex-1 text-sm text-slate-600">Round Off</span>
+                                        <div className="flex rounded-full bg-slate-100 p-0.5">
+                                            {[[-1, '−'], [1, '+']].map(([s, l]) => (
+                                                <button key={s} type="button" onClick={() => setBillRoundOff(prev => ({ ...prev, sign: s }))} className={`h-7 w-9 rounded-full text-sm font-black ${billRoundOff.sign === s ? 'bg-purple-600 text-white' : 'text-slate-600'}`}>{l}</button>
+                                            ))}
+                                        </div>
+                                        <div className="relative w-24 sm:w-28">
+                                            <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
+                                            <input type="number" min="0" step="0.01" inputMode="decimal" value={billRoundOff.value} onChange={(e) => setBillRoundOff(prev => ({ ...prev, value: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="text-right">
+                                        <button type="button" onClick={() => setBillOpen(prev => ({ ...prev, roundOff: true }))} className="text-sm font-bold text-indigo-700">+ Round Off</button>
+                                    </div>
+                                )}
+
+                                {/* Apply TCS */}
+                                {billTcs.on ? (
+                                    <div className="flex items-center gap-2">
+                                        <button type="button" onClick={() => setBillTcs({ on: false, percent: '' })} className="h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+                                        <span className="flex-1 text-sm text-slate-600">TCS</span>
+                                        <div className="relative w-20 sm:w-24">
+                                            <input type="number" min="0" max="100" step="0.01" inputMode="decimal" value={billTcs.percent} onChange={(e) => setBillTcs(prev => ({ ...prev, percent: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-2 pr-6 text-sm outline-none focus:border-purple-400" />
+                                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">%</span>
+                                        </div>
+                                        <span className="w-24 sm:w-28 text-right text-sm font-semibold text-slate-800">₹{fmt2(billTcsAmount)}</span>
+                                    </div>
+                                ) : (
+                                    <div className="text-right">
+                                        <button type="button" onClick={() => setBillTcs({ on: true, percent: '' })} className="text-sm font-bold text-indigo-700">+ Apply TCS</button>
+                                    </div>
+                                )}
+                            </div>
+
 
                             <div className="flex items-center justify-between border-t pt-3">
                                 <span className="font-bold text-slate-800">Total Amount</span>
                                 <span className="font-black text-xl text-purple-700">₹{fmt2(billGrandTotal)}</span>
                             </div>
 
-                            {/* Udhar payment (admin ON for this seller) */}
-                            {udharAllowed && (
-                                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-sm font-bold text-slate-800">Udhar Payment</span>
-                                        <button type="button" role="switch" aria-checked={billUdhar.on} onClick={() => setBillUdhar(prev => ({ ...prev, on: !prev.on }))} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${billUdhar.on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
-                                            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${billUdhar.on ? 'left-[22px]' : 'left-0.5'}`} />
-                                        </button>
-                                    </div>
-                                    {billUdhar.on && (
-                                        <>
-                                            <div className="flex items-center gap-2">
-                                                <span className="flex-1 text-sm text-slate-600">Received Now</span>
-                                                <div className="relative w-24 sm:w-28">
-                                                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
-                                                    <input type="number" min="0" step="0.01" inputMode="decimal" value={billUdhar.received} onChange={(e) => setBillUdhar(prev => ({ ...prev, received: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
-                                                </div>
+                            {/* Received Amount (billing-app format). Received less than total (Balance = Udhar) only when the admin
+                                turned Udhar ON for this seller (DB). Mix Payment has its own switch below (admin ON). */}
+                            <div className="-mx-5 space-y-2 border-y border-slate-100 px-5 py-3">
+                                <button type="button" onClick={() => setReceivedOpen(o => !o)} className="flex w-full items-center justify-between">
+                                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-700"><span className={`text-xs transition-transform ${receivedOpen ? '' : 'rotate-180'}`}>▲</span> Received Amount</span>
+                                    <span className="text-sm font-bold text-slate-800">₹{fmt2(billReceived)}</span>
+                                </button>
+                                {receivedOpen && (
+                                    <>
+                                        <div className="flex items-center gap-2">
+                                            {udharAllowed && (
+                                                <button type="button" onClick={() => setBillUdhar({ on: false, received: '' })} className="h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+                                            )}
+                                            <div className="relative min-w-0 flex-1">
+                                                <span className="absolute left-0 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
+                                                <input type="number" min="0" step="0.01" inputMode="decimal" readOnly={!udharAllowed} value={billUdharOn ? billUdhar.received : billGrandTotal} onChange={(e) => setBillUdhar({ on: true, received: e.target.value })} className="w-full border-b border-slate-300 bg-transparent py-1.5 pl-4 text-sm text-slate-800 outline-none focus:border-indigo-500" />
                                             </div>
-                                            <div className="flex items-center justify-between text-sm">
-                                                <span className="font-bold text-amber-800">Udhar (Balance)</span>
-                                                <span className="font-black text-amber-800">₹{fmt2(billUdharAmount)}</span>
-                                            </div>
-                                        </>
-                                    )}
-                                </div>
-                            )}
+                                            {!billMixOn && (
+                                                <select value={billPayModeShown} onChange={(e) => setBillPayMode(e.target.value)} className="w-32 sm:w-40 border-b border-slate-300 bg-transparent py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500">
+                                                    {cashAllowed && <option value="Cash">Cash</option>}
+                                                    {razorpayAllowed && <option value="Online">Online (Razorpay)</option>}
+                                                </select>
+                                            )}
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                            <div className="flex items-center justify-between">
+                                <span className={`font-bold ${billUdharAmount > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>Balance Amount</span>
+                                <span className={`font-black ${billUdharAmount > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>₹{fmt2(billUdharAmount)}</span>
+                            </div>
 
                             {/* Mix payment: Cash + Online (admin ON for this seller) */}
                             {mixAllowed && (
@@ -928,7 +1159,7 @@ const EventCheckoutPage = () => {
                                     </div>
                                     {billMix.on && (
                                         <>
-                                            <p className="text-[11px] text-slate-500">Paying now: ₹{fmt2(billPayNow)}{billUdharOn ? ' (Received Now)' : ''}</p>
+                                            <p className="text-[11px] text-slate-500">Paying now: ₹{fmt2(billPayNow)}{billUdharOn ? ' (Received Amount)' : ''}</p>
                                             <div className="flex items-center gap-2">
                                                 <span className="flex-1 text-sm text-slate-600">Cash</span>
                                                 <div className="relative w-24 sm:w-28">
@@ -937,7 +1168,7 @@ const EventCheckoutPage = () => {
                                                 </div>
                                             </div>
                                             <div className="flex items-center justify-between text-sm">
-                                                <span className="font-bold text-indigo-800">Online</span>
+                                                <span className="font-bold text-indigo-800">Online (Razorpay)</span>
                                                 <span className="font-black text-indigo-800">₹{fmt2(billMixOnline)}</span>
                                             </div>
                                         </>
@@ -945,6 +1176,46 @@ const EventCheckoutPage = () => {
                                 </div>
                             )}
 
+                            {/* Notes (remarks on the bill) */}
+                            {billOpen.notes ? (
+                                <div className="flex items-start gap-2">
+                                    <button type="button" onClick={() => { setBillRemarks(''); setBillOpen(prev => ({ ...prev, notes: false })); }} className="mt-2 h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+                                    <textarea rows={2} value={billRemarks} onChange={(e) => setBillRemarks(e.target.value)} placeholder="Notes for the bill" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-purple-400" />
+                                </div>
+                            ) : (
+                                <div className="text-right">
+                                    <button type="button" onClick={() => setBillOpen(prev => ({ ...prev, notes: true }))} className="text-sm font-bold text-indigo-700">+ Notes</button>
+                                </div>
+                            )}
+
+                            </fieldset>
+
+                            {/* Online part: collect with Razorpay (admin ON for this seller) */}
+                            {billOnlineDue > 0 && !savedBooking && (
+                                rzpOk ? (
+                                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-700">
+                                        ✓ ₹{fmt2(rzpPaid.amount)} received with Razorpay <span className="block text-[11px] font-medium text-emerald-600">Ref: {rzpPaid.razorpay_payment_id}</span>
+                                    </div>
+                                ) : (
+                                    <button type="button" onClick={handleOfflineRazorpay} disabled={rzpLoading} className="w-full rounded-xl bg-sky-600 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform disabled:opacity-60">
+                                        {rzpLoading ? 'Opening Razorpay…' : `Pay ₹${fmt2(billOnlineDue)} with Razorpay`}
+                                    </button>
+                                )
+                            )}
+                            {savedBooking && (
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-700">
+                                    ✓ Booking {savedBooking.bookingId} saved (Offline)
+                                    <span className="block text-[11px] font-medium text-emerald-600">Dashboard, Event Requests aur Sales Report me dikhegi.</span>
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-1 gap-3">
+                                <button type="button" onClick={() => handleBill('quotation')} className="rounded-xl border border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Generate Quotation</button>
+                                {quotationGenerated && !billLocked && (
+                                    <button type="button" onClick={handleEditQuotation} className="rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-sm font-bold text-amber-700 active:scale-95 transition-transform">Edit Quotation Details</button>
+                                )}
+                                <button type="button" onClick={() => handleBill('generate')} className="rounded-xl bg-indigo-700 py-3.5 text-base font-bold text-white shadow-md active:scale-95 transition-transform">Generate Bill</button>
+                            </div>
                             <div className="grid grid-cols-2 gap-3">
                                 <button type="button" onClick={() => handleBill('download')} className="rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform">Download Bill</button>
                                 <button type="button" onClick={() => handleBill('print')} className="rounded-xl border-2 border-purple-200 bg-white py-3 text-sm font-bold text-purple-700 active:scale-95 transition-transform">Print Bill</button>

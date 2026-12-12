@@ -58,6 +58,8 @@ const Analytics = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [chartRange, setChartRange] = useState("Daily");
   const [selectedModuleFilter, setSelectedModuleFilter] = useState("All");
+  // Booking source (DB): All / Online (customer app) / Offline (seller panel Offline Booking).
+  const [selectedSourceFilter, setSelectedSourceFilter] = useState("All");
   const [reportSearchQuery, setReportSearchQuery] = useState("");
   const hasFetchedOnce = useRef(false);
 
@@ -151,6 +153,7 @@ const Analytics = () => {
     const list = statsData?.detailedReports || [];
     return list.filter((r) => {
       const matchModule = selectedModuleFilter === "All" || r.module === selectedModuleFilter;
+      const matchSource = selectedSourceFilter === "All" || (r.source || "Online") === selectedSourceFilter;
       const q = reportSearchQuery.trim().toLowerCase();
       const matchSearch =
         !q ||
@@ -158,9 +161,9 @@ const Analytics = () => {
         r.category?.toLowerCase().includes(q) ||
         r.customerName?.toLowerCase().includes(q) ||
         r.customerPhone?.toLowerCase().includes(q);
-      return matchModule && matchSearch;
+      return matchModule && matchSource && matchSearch;
     });
-  }, [statsData?.detailedReports, selectedModuleFilter, reportSearchQuery]);
+  }, [statsData?.detailedReports, selectedModuleFilter, selectedSourceFilter, reportSearchQuery]);
 
   const handleDownloadReport = () => {
     if (isExporting) return;
@@ -208,11 +211,11 @@ const Analytics = () => {
       // Detailed Bookings & Tickets Ledger
       const reports = statsData?.detailedReports ?? [];
       lines.push("=== ALL BOOKINGS, TICKETS & ORDERS LEDGER ===");
-      lines.push("ID / Ticket ID,Module,Category,Customer Name,Phone,Date,Time Slot,Status,Amount (₹),Details");
+      lines.push("ID / Ticket ID,Module,Source,Category,Customer Name,Phone,Date,Time Slot,Status,Amount (₹),Details");
       if (reports.length) {
         reports.forEach((r) => {
           lines.push(
-            `${escapeCsv(r.id)},${escapeCsv(r.module)},${escapeCsv(r.category)},${escapeCsv(r.customerName)},${escapeCsv(r.customerPhone)},${escapeCsv(r.date)},${escapeCsv(r.time)},${escapeCsv(r.status)},${escapeCsv(r.amount)},${escapeCsv(r.details)}`
+            `${escapeCsv(r.id)},${escapeCsv(r.module)},${escapeCsv(r.source || "Online")},${escapeCsv(r.category)},${escapeCsv(r.customerName)},${escapeCsv(r.customerPhone)},${escapeCsv(r.date)},${escapeCsv(r.time)},${escapeCsv(r.status)},${escapeCsv(r.amount)},${escapeCsv(r.details)}`
           );
         });
       } else {
@@ -710,6 +713,22 @@ const Analytics = () => {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+                  {["All", "Online", "Offline"].map((src) => (
+                    <button
+                      key={src}
+                      onClick={() => setSelectedSourceFilter(src)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg font-bold transition-all whitespace-nowrap",
+                        selectedSourceFilter === src
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      {src}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
                   {["All", "Plan My Event", "Tickets & Venues", "Customization", "Retail"].map((mod) => (
                     <button
                       key={mod}
@@ -775,6 +794,16 @@ const Analytics = () => {
                               : r.module === "Customization"
                               ? "🎨 Customization"
                               : "🛍️ Retail"}
+                          </span>
+                          <span
+                            className={cn(
+                              "ml-1 inline-flex text-[10px] font-bold px-2 py-0.5 rounded-full border",
+                              r.source === "Offline"
+                                ? "bg-orange-50 text-orange-700 border-orange-200"
+                                : "bg-teal-50 text-teal-700 border-teal-200"
+                            )}
+                          >
+                            {r.source === "Offline" ? "Offline" : "Online"}
                           </span>
                         </td>
                         <td className="py-3 px-4 font-bold text-slate-800">

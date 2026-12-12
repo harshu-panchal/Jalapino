@@ -361,6 +361,8 @@ const SellerCard = ({ seller, activeCategory, eventParams, onSelect, bookings = 
 ════════════════════════════════════════════════ */
 const libraries = ['places'];
 const PLAN_MY_EVENT_VIEW_KEY = 'jalapino_plan_my_event_view';
+// Offline booking: set by the checkout quotation "Edit" button (one-time).
+const OFFLINE_EDIT_KEY = 'jalapino_offline_quotation_edit';
 
 // Empty "Your Event Details" (used for a category / seller that has no details yet).
 const EMPTY_EVENT_INFO = {
@@ -405,10 +407,26 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         return { name: offlineSeller.address || '', city: offlineSeller.city || '', latitude: lat, longitude: lng };
     }, [isOfflineBooking, offlineSeller?.address, offlineSeller?.city, offlineSeller?.location?.coordinates?.[0], offlineSeller?.location?.coordinates?.[1]]);
     const currentLocation = isOfflineBooking ? offlineLocation : appLocation;
+    // Offline booking only: opened from the checkout quotation "Edit" -> fill back what the seller had entered.
+    const [offlineEditState] = useState(() => {
+        if (!isOfflineBooking) return null;
+        try {
+            if (sessionStorage.getItem(OFFLINE_EDIT_KEY) !== '1') return null;
+            const saved = JSON.parse(sessionStorage.getItem('jalapino_offline_event_checkout') || 'null');
+            return saved?.offlineEditView ? saved : null;
+        } catch { return null; }
+    });
+    useEffect(() => {
+        if (!isOfflineBooking) return;
+        sessionStorage.removeItem(OFFLINE_EDIT_KEY);
+        // New offline booking (not opened from Edit): old bill values are not carried over.
+        if (!offlineEditState) sessionStorage.removeItem('jalapino_offline_quotation_bill');
+    }, []);
+    const offlineEditView = offlineEditState?.offlineEditView || null;
     // Offline booking: walk-in customer details (entered by the seller).
-    const [offlineCustomer, setOfflineCustomer] = useState({ name: '', mobile: '', address: '' });
+    const [offlineCustomer, setOfflineCustomer] = useState(() => ({ name: '', mobile: '', address: '', ...(offlineEditState?.offlineCustomer || {}) }));
     // Offline booking only: Booking Mode toggle. ON = event type/date/time + event details shown (as before); OFF = both hidden.
-    const [offlineEventDetailsOn, setOfflineEventDetailsOn] = useState(true);
+    const [offlineEventDetailsOn, setOfflineEventDetailsOn] = useState(() => !offlineEditState?.offlineEventDetailsOff);
     // Offline booking only: saved walk-in customers of this seller (DB), matched by 4+ mobile digits.
     const [offlineCustomerMatches, setOfflineCustomerMatches] = useState([]);
     const [offlineMatchOpen, setOfflineMatchOpen] = useState(false);
@@ -432,7 +450,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         toast.info(`Plan My Event is not available in ${currentLocation?.city || currentLocation?.name || 'this city'}.`, { id: 'pme-not-in-city' });
         navigate('/', { replace: true });
     }, [availableModules?.loaded, availableModules?.planMyEventEnabled, currentLocation?.city, currentLocation?.name, navigate]);
-    const [savedView] = useState(() => (isOfflineBooking ? null : readSavedPlanMyEventView()));
+    const [savedView] = useState(() => (isOfflineBooking ? offlineEditView : readSavedPlanMyEventView()));
 
     useEffect(() => () => {
         if (!isOfflineBooking && !window.location.pathname.startsWith('/plan-my-event')) {
@@ -483,10 +501,10 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
     const [eventTypes, setEventTypes] = useState([]);
     const [selectedType, setSelectedType] = useState(savedView?.selectedType || '');
     const [filterDate, setFilterDate] = useState(savedView?.filterDate || '');
-    const [filterEndDate, setFilterEndDate] = useState('');
+    const [filterEndDate, setFilterEndDate] = useState(offlineEditView?.filterEndDate || '');
     const [filterTime, setFilterTime] = useState(savedView?.filterTime || '');
     const [filterMultipleDates, setFilterMultipleDates] = useState(savedView?.filterMultipleDates || []);
-    const [filterRemarks, setFilterRemarks] = useState('');
+    const [filterRemarks, setFilterRemarks] = useState(offlineEditView?.filterRemarks || '');
     const [multiInputDate, setMultiInputDate] = useState('');
     const [multiInputTime, setMultiInputTime] = useState('');
     const [multiInputRemarks, setMultiInputRemarks] = useState('');
@@ -572,7 +590,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
             eventInfo: eventInfo,
         },
         preferences: {}
-    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId, isOfflineBooking, offlineCustomer]);
+    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId, isOfflineBooking, offlineCustomer, offlineEventDetailsOn]);
 
     /* — banners — */
     const [banners, setBanners] = useState([]);

@@ -320,6 +320,8 @@ export const PAYMENT_BUFFER_NOTE = 'Payment not done within the booking buffer t
 export const closeBookingIfPastPaymentBuffer = async (booking, sellerDoc = null) => {
     // COD chosen but the cash is not yet saved by the seller (booking CONFIRMED, nothing paid)
     // is treated as unpaid too.
+    // Offline booking (made by the seller at the shop) is never auto-rejected; the balance is the seller's Udhar.
+    if (booking?.bookingSource === 'OFFLINE') return false;
     const isUnpaidCod = booking?.overallStatus === 'CONFIRMED' && booking.paymentMode === 'COD';
     if (!booking || !(['PENDING', 'PAYMENT_PENDING'].includes(booking.overallStatus) || isUnpaidCod)) return false;
     if (isEventBookingCalendarLocked(booking) || hasActivePaymentHold(booking) || !booking.eventDate) return false;
@@ -391,6 +393,8 @@ export const closeConflictingUnpaidBookings = async (paidBooking) => {
         const closed = [];
         for (const other of others) {
             if (String(other._id) === String(paidBooking._id) || isEventBookingCalendarLocked(other)) continue;
+            if (other.bookingSource === 'OFFLINE') continue; // seller's own offline booking is never auto-closed
+
             if (hasActivePaymentHold(other)) continue;
             const unavailable = await checkEventBookingStillAvailable(other, { includeHolds: false });
             if (!unavailable) continue;
@@ -1587,5 +1591,230 @@ export const getEventBookingReview = async (req, res) => {
         return handleResponse(res, 200, "Review details fetched successfully", booking);
     } catch (error) {
         return handleResponse(res, 500, error.message);
+    }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Seller panel "Offline Booking" (walk-in customer). Online booking never calls these.
+// The bill is worked out again here (same formula as the offline checkout screen) and
+// the booking is saved as CONFIRMED with bookingSource OFFLINE, so it then follows the
+// same flow as an online booking (Dashboard, Event Requests, COD Paid, Complete, Sales Report).
+// ─────────────────────────────────────────────────────────────────────────────
+const offRound2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const offPositive = (v) => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+
+// POST /seller/offline-bookings/razorpay/create { amount }
+export const createOfflineRazorpayOrder = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const seller = await Seller.findById(sellerId).select('acceptsRazorpay').lean();
+        if (!seller) return handleResponse(res, 404, 'Seller not found');
+        // Same admin toggle as online booking (Payment Options > Razorpay).
+        if (seller.acceptsRazorpay === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
+        const amount = offRound2(req.body?.amount);
+        if (!(amount > 0)) return handleResponse(res, 400, 'Amount must be more than 0');
+        const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+        const order = await razorpay.orders.create({
+            amount: Math.round(amount * 100),
+            currency: 'INR',
+            receipt: `off_${String(sellerId).slice(-6)}_${Date.now()}`,
+            notes: { offlineSellerId: String(sellerId) },
+        });
+        return handleResponse(res, 200, 'Razorpay order created', order);
+    } catch (error) {
+        console.error('Offline Razorpay order error:', error);
+        return handleResponse(res, 500, error?.error?.description || error.message);
+    }
+};
+
+// POST /seller/offline-bookings
+export const createOfflineEventBooking = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const { offlineCustomer = {}, eventData = {}, selectedCategories = [], selectedProducts = [], selectedShop = null, bill = {}, payment = {} } = req.body || {};
+
+        const seller = await Seller.findById(sellerId).select('bookingMode acceptsRazorpay udharPaymentEnabled mixPaymentEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
+        if (!seller) return handleResponse(res, 404, 'Seller not found');
+        if (seller.bookingMode === 'online') return handleResponse(res, 400, 'Offline booking is not available for this seller.');
+
+        // 1. Walk-in customer -> customer account by mobile (existing account is used; else a new one is made).
+        const name = String(offlineCustomer.name || '').trim();
+        const mobile = String(offlineCustomer.mobile || '').replace(/\D/g, '');
+        if (!name || !/^\d{10}$/.test(mobile)) return handleResponse(res, 400, 'Customer name and a valid 10-digit mobile number are required');
+        const User = (await import('../models/customer.js')).default;
+        const { normalizePhoneNumber } = await import('../utils/phone.js');
+        const phone = normalizePhoneNumber(mobile);
+        let customer = await User.findOne({ phone }).select('_id').lean();
+        if (!customer) customer = (await User.create({ name, phone })).toObject();
+
+        // 2. Product lines (GST from the product HSN in DB, same as online booking).
+        const lines = (Array.isArray(selectedProducts) ? selectedProducts : []).map(line => ({
+            productId: line.productId || line._id,
+            quantity: Number(line.quantity || 1),
+            price: Number(line.price || 0),
+            selectedVariant: line.selectedVariant || null,
+            selectedAddOns: Array.isArray(line.selectedAddOns) ? line.selectedAddOns : [],
+            selectedColors: Array.isArray(line.selectedColors) ? line.selectedColors : [],
+            // Add-on amount shown on the bill (fixed + selected add-ons), same as the screen.
+            addOnTotal: Number.isFinite(Number(line.addOnTotal)) && Number(line.addOnTotal) >= 0 ? Number(line.addOnTotal) : null,
+        }));
+        if (lines.length === 0) return handleResponse(res, 400, 'Please select at least one product');
+        if (lines.some(l => !l.productId || !(l.quantity > 0) || !(l.price >= 0))) return handleResponse(res, 400, 'Product quantity or rate is invalid');
+        const docs = await Product.find({ _id: { $in: lines.map(l => l.productId) }, sellerId })
+            .select('_id name cancellationPolicy cancellationRules hsnId gstType variants')
+            .populate('hsnId', 'gstPercentage status')
+            .lean();
+        const byId = new Map(docs.map(d => [String(d._id), d]));
+        if (lines.some(l => !byId.has(String(l.productId)))) return handleResponse(res, 400, 'One or more products are not available for this seller');
+        const productLines = lines.map(l => {
+            const doc = byId.get(String(l.productId));
+            const addOnTotal = l.addOnTotal !== null ? l.addOnTotal : l.selectedAddOns.reduce((s, a) => s + (Number(a.price) || 0), 0);
+            const gstPercentage = doc.hsnId?.status === 'active' ? (Number(doc.hsnId.gstPercentage) || 0) : 0;
+            const gstType = doc.gstType === 'exclusive' ? 'exclusive' : 'inclusive';
+            const lineBase = (l.price * l.quantity) + addOnTotal;
+            const gstAmount = gstType === 'exclusive' ? Math.round(lineBase * gstPercentage) / 100 : 0;
+            const variant = l.selectedVariant || (doc.variants || [])[0] || null;
+            return {
+                productId: l.productId,
+                productName: doc.name,
+                quantity: l.quantity,
+                price: l.price,
+                unitPrice: l.price,
+                selectedColors: l.selectedColors,
+                selectedVariant: l.selectedVariant,
+                uniqueCode: String(variant?.uniqueCode || '').trim(),
+                shopNo: String(variant?.shopNo || '').trim(),
+                selectedAddOns: l.selectedAddOns,
+                cancellationPolicy: String(doc.cancellationPolicy || '').trim(),
+                cancellationRules: Array.isArray(doc.cancellationRules) ? doc.cancellationRules.map(r => ({ hoursBefore: Number(r.hoursBefore) || 0, refundPercent: Number(r.refundPercent) || 0 })) : [],
+                gstType,
+                gstPercentage,
+                gstAmount,
+                lineTotal: lineBase + gstAmount,
+            };
+        });
+        const itemTotal = (parseInt(eventData.budget, 10) || 0) + Math.round(productLines.reduce((s, l) => s + l.lineTotal, 0) * 100) / 100;
+
+        // 3. Bill (same formula as the offline checkout screen).
+        const charges = (Array.isArray(bill.charges) ? bill.charges : []).map(c => {
+            const amount = offRound2(offPositive(c.amount));
+            const gstAmount = offRound2((amount * (Number(c.gst) || 0)) / 100);
+            return { name: String(c.name || '').trim() || 'Additional Charge', amount, gst: Number(c.gst) || 0, gstAmount, total: offRound2(amount + gstAmount) };
+        }).filter(c => c.amount > 0);
+        const chargesTotal = offRound2(charges.reduce((s, c) => s + c.total, 0));
+        const subTotal = offRound2(itemTotal + chargesTotal);
+        const discountType = bill.discount?.type === 'amount' ? 'amount' : 'percent';
+        const discountAmount = Math.min(subTotal, offRound2(discountType === 'percent'
+            ? (subTotal * Math.min(100, offPositive(bill.discount?.value))) / 100
+            : offPositive(bill.discount?.value)));
+        const afterDiscount = offRound2(subTotal - discountAmount);
+        const tcsPercent = bill.tcs?.on ? offPositive(bill.tcs?.percent) : 0;
+        const tcsAmount = offRound2((afterDiscount * tcsPercent) / 100);
+        const roundOffAmount = offRound2((Number(bill.roundOff?.sign) === -1 ? -1 : 1) * offPositive(bill.roundOff?.value));
+        const grandTotal = Math.max(0, offRound2(afterDiscount + tcsAmount + roundOffAmount));
+        if (bill.grandTotal !== undefined && Math.abs(offRound2(bill.grandTotal) - grandTotal) > 0.01) {
+            return handleResponse(res, 400, `Bill total mismatch (screen ₹${offRound2(bill.grandTotal)}, calculated ₹${grandTotal}). Please refresh the page and try again.`);
+        }
+
+        // 4. Payment split: Udhar only if admin ON; Mix only if admin ON; online part only via verified Razorpay.
+        const received = seller.udharPaymentEnabled && payment.udhar
+            ? Math.min(grandTotal, offRound2(offPositive(payment.received)))
+            : grandTotal;
+        const mode = payment.mode === 'Online' ? 'Online' : 'Cash';
+        const isMix = Boolean(seller.mixPaymentEnabled && payment.mix);
+        const cash = isMix ? Math.min(received, offRound2(offPositive(payment.cash))) : (mode === 'Cash' ? received : 0);
+        const online = offRound2(received - cash);
+        let razorpayRecord = null;
+        if (online > 0) {
+            if (seller.acceptsRazorpay === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
+            const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment.razorpay || {};
+            if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return handleResponse(res, 400, `Please collect the online amount ₹${online} with Razorpay first.`);
+            const expectedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex');
+            if (expectedSignature !== razorpay_signature) return handleResponse(res, 400, 'Invalid Razorpay signature');
+            if (await EventBooking.exists({ 'razorpayPayments.paymentId': razorpay_payment_id })) return handleResponse(res, 409, 'This Razorpay payment is already used for another booking.');
+            const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+            const [rzpOrder, rzpPayment] = await Promise.all([razorpay.orders.fetch(razorpay_order_id), razorpay.payments.fetch(razorpay_payment_id)]);
+            if (String(rzpOrder?.notes?.offlineSellerId || '') !== String(sellerId) || rzpPayment?.order_id !== razorpay_order_id) return handleResponse(res, 400, 'This payment does not belong to this seller');
+            if (rzpPayment.status !== 'captured') return handleResponse(res, 400, 'Razorpay payment is not completed yet');
+            const paid = offRound2(Number(rzpPayment.amount) / 100);
+            if (Math.abs(paid - online) > 0.01) return handleResponse(res, 400, `Razorpay paid ₹${paid} but the online amount is ₹${online}`);
+            razorpayRecord = { paymentId: razorpay_payment_id, orderId: razorpay_order_id, amount: paid, paidAt: new Date() };
+        }
+
+        // 5. Category (same lookup as online booking).
+        const rawCat = Array.isArray(selectedCategories) ? selectedCategories[0] : selectedCategories;
+        const rawCatId = typeof rawCat === 'object' ? (rawCat?._id || rawCat?.id || rawCat?.name) : rawCat;
+        let categoryId = null;
+        if (rawCatId && mongoose.Types.ObjectId.isValid(rawCatId)) categoryId = rawCatId;
+        else if (rawCatId && typeof rawCatId === 'string' && rawCatId.trim()) {
+            const matched = await EventCategory.findOne({ name: new RegExp(`^${rawCatId.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }).select('_id').lean();
+            categoryId = matched?._id || null;
+        }
+
+        // 6. Save (CONFIRMED: the seller made it, no approval needed).
+        const primaryDate = eventData.date || eventData.multipleEvents?.[0]?.date;
+        const advancePercentage = Number(seller.advancePaymentPercentage || 0);
+        const eventType = String(eventData.eventType || '').trim();
+        const paymentStatus = received >= grandTotal ? 'PAID' : (received > 0 ? 'ADVANCE_PAID' : 'PENDING');
+        const bookingId = `EVT-${Date.now()}`;
+        const booking = await EventBooking.create({
+            bookingId,
+            customer: customer._id,
+            bookingSource: 'OFFLINE',
+            eventType: eventType && eventType !== 'Not selected' ? eventType : 'Offline Booking',
+            eventDate: new Date(primaryDate || Date.now()),
+            eventTime: eventData.time || eventData.multipleEvents?.[0]?.time || '10:00 AM',
+            remarks: eventData.remarks || eventData.multipleEvents?.[0]?.remarks || '',
+            multipleEvents: Array.isArray(eventData.multipleEvents) ? eventData.multipleEvents : [],
+            eventInfo: eventData.eventInfo || {},
+            selectedProducts: productLines,
+            selectedShop: selectedShop ? {
+                uniqueCode: String(selectedShop.uniqueCode || '').trim(),
+                shopNo: String(selectedShop.shopNo || '').trim(),
+                bookingType: String(selectedShop.bookingType || '').trim(),
+                capacityType: String(selectedShop.capacityType || '').trim(),
+                minimum: Number(selectedShop.minimum || 0),
+                maximum: Number(selectedShop.maximum || 0),
+                totalCapacity: Number(selectedShop.totalCapacity || 0),
+            } : undefined,
+            advancePaymentPercentage: advancePercentage,
+            advancePaymentAmount: advancePercentage > 0 ? Math.round((grandTotal * advancePercentage) / 100) : 0,
+            location: { address: String(offlineCustomer.address || '').trim() || eventData.location || eventData.eventInfo?.functionLocation || 'Offline (at shop)' },
+            guestCount: parseInt(eventData.guestCount, 10) || 1,
+            services: [{
+                seller: sellerId,
+                category: categoryId,
+                status: 'ACCEPTED',
+                quotePermissions: {
+                    sellerQuotation: Boolean(seller.customizationEngineEnabled && seller.quoteSellerQuotation),
+                    revision: Boolean(seller.customizationEngineEnabled && seller.quoteQuoteRevision),
+                    customerApproval: Boolean(seller.customizationEngineEnabled && seller.quoteCustomerApproval),
+                },
+                preferences: [],
+            }],
+            totalAmount: grandTotal,
+            amountPaid: received,
+            codAmountCollected: cash,
+            razorpayPayments: razorpayRecord ? [razorpayRecord] : [],
+            paymentStatus,
+            paymentMode: online > 0 && cash === 0 && received >= grandTotal ? 'ONLINE' : 'COD',
+            overallStatus: 'CONFIRMED',
+            ...(received > 0 ? { refundBaseEventDate: new Date(primaryDate || Date.now()), refundBaseEventTime: eventData.time || '' } : {}),
+            offlineBill: {
+                customer: { name, mobile, address: String(offlineCustomer.address || '').trim() },
+                itemTotal, charges, chargesTotal, subTotal,
+                discount: { type: discountType, value: offPositive(bill.discount?.value), amount: discountAmount },
+                tcs: { percent: tcsPercent, amount: tcsAmount },
+                roundOff: roundOffAmount,
+                remarks: String(bill.remarks || '').trim(),
+                grandTotal, received, cash, online,
+                balance: offRound2(grandTotal - received),
+                payMode: isMix ? 'Mix' : mode,
+            },
+        });
+        return handleResponse(res, 201, 'Offline booking saved', booking);
+    } catch (error) {
+        console.error('Offline booking save error:', error);
+        return handleResponse(res, 500, `Failed to save offline booking: ${error.message}`);
     }
 };

@@ -158,6 +158,10 @@ const EventDashboard = () => {
                                             <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${req.type === 'ticket' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
                                                 {req.type === 'ticket' ? '🎟️ Ticket' : '🎉 Event'}
                                             </span>
+                                            {/* Booking source (DB): OFFLINE = seller panel Offline Booking, ONLINE = customer app */}
+                                            <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${req.bookingSource === 'OFFLINE' ? 'bg-orange-100 text-orange-700' : 'bg-teal-100 text-teal-700'}`}>
+                                                {req.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}
+                                            </span>
                                             <span className={`text-xs px-2.5 py-1 rounded-full font-bold uppercase tracking-wide
                                                 ${req.status === 'pending' ? 'bg-amber-100 text-amber-700' :
                                                     req.status === 'confirmed' ? 'bg-green-100 text-green-700' :
