@@ -521,6 +521,7 @@ const EventReservations = () => {
                                             <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                                 #{res.bookingId || String(res._id).slice(-8)}
                                             </span>
+                                            <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${res.bookingSource === 'OFFLINE' ? 'bg-orange-100 text-orange-700' : 'bg-teal-100 text-teal-700'}`}>{res.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span>
                                         </div>
                                         <span className="text-xs text-slate-500 font-semibold whitespace-nowrap">
                                             {formatCreatedDateTime(res.createdAt) || new Date(res.createdAt).toLocaleDateString()}
@@ -698,6 +699,7 @@ const EventReservations = () => {
                                 <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-100 mb-1 inline-block">
                                     Order ID: #{selectedRes.bookingId || selectedRes._id}
                                 </span>
+                                <span className="ml-1.5 inline-block align-top"><span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${selectedRes.bookingSource === 'OFFLINE' ? 'bg-orange-100 text-orange-700' : 'bg-teal-100 text-teal-700'}`}>{selectedRes.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span></span>
                                 <h2 className="text-xl sm:text-2xl font-black text-slate-800 break-words">{selectedRes.customerInfo?.name}</h2>
                                 <p className="text-xs sm:text-sm text-slate-500 font-medium break-all">{selectedRes.customerInfo?.phone} • {selectedRes.customerInfo?.email}</p>
                             </div>

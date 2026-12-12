@@ -47,6 +47,7 @@ export const getEventDashboardStats = async (req, res) => {
             return {
                 _id: booking._id,
                 type: 'event',
+                bookingSource: booking.bookingSource === 'OFFLINE' ? 'OFFLINE' : 'ONLINE',
                 customerInfo: {
                     name: booking.customer?.name || "Customer",
                 },
@@ -175,6 +176,7 @@ export const getEventReservations = async (req, res) => {
             return {
                 _id: booking._id,
                 bookingId: booking.bookingId,
+                bookingSource: booking.bookingSource === 'OFFLINE' ? 'OFFLINE' : 'ONLINE',
                 eventType: booking.eventType,
                 // Top of the card/popup: the user (account) who made the booking, from DB.
                 customerInfo: {

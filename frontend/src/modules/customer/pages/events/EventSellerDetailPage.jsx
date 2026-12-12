@@ -1715,7 +1715,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         };
         // Offline booking: same checkout page inside the seller panel (kept apart from the customer checkout).
         if (isOfflineBooking) {
-            const offlineCheckoutState = { ...checkoutState, offlineMode: true, offlineCustomer: { name: String(offlineCustomer.name || '').trim(), mobile: String(offlineCustomer.mobile || '').trim(), address: String(offlineCustomer.address || '').trim() } };
+            const offlineCheckoutState = { ...checkoutState, offlineMode: true, offlineEventDetailsOff, offlineCustomer: { name: String(offlineCustomer.name || '').trim(), mobile: String(offlineCustomer.mobile || '').trim(), address: String(offlineCustomer.address || '').trim() },
+                // Quotation "Edit": the offline booking page fills these back exactly as the seller entered them.
+                offlineEditView: { selectedType: activeEventType || '', filterDate: activeDate || '', filterEndDate: activeEndDate || '', filterTime: activeTime || '', filterMultipleDates: Array.isArray(activeMultipleDates) ? activeMultipleDates : [], filterRemarks: activeRemarks || '', eventInfo: activeEventInfo || {} } };
             // Save this walk-in customer for the seller (DB), so next time 4 digits of the mobile find them.
             axiosInstance.post('/seller/offline-customers', offlineCheckoutState.offlineCustomer).catch(() => {});
             try {
@@ -1856,7 +1858,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                 <div className="lg:col-span-12 space-y-6">
 
                     {/* ─── DATE & TIME FILTERS (Seller & Service Category Driven) ─── */}
-                    {showAnyDateFilter && (
+                    {showAnyDateFilter && !offlineEventDetailsOff && (
                         <div id="event-filter-section" className="bg-amber-50/80 border border-amber-200 rounded-3xl p-5 shadow-sm space-y-3">
                             {selectedSeller?.advanceBookingBufferEnabled && (selectedSeller?.advanceBookingBuffer > 0 || selectedSeller?.advanceBookingBufferAfter > 0) && (
                                 <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100/70 border border-amber-300/80 px-3.5 py-2 rounded-2xl">
@@ -2145,7 +2147,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                     )}
 
                     {/* ─── EVENT DETAILS FORM (Seller & Service Category Driven) ─── */}
-                    {isEventDetailsEnabled && (
+                    {isEventDetailsEnabled && !offlineEventDetailsOff && (
                         <div id="event-details-section" className="bg-white rounded-3xl border border-purple-100 shadow-sm p-6">
                             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                                 <div className="flex flex-wrap items-center gap-3">
@@ -3435,7 +3437,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     </span>
                                 </div>
                                 <p className="text-right text-[10px] font-medium text-slate-400 -mt-1">Inclusive of all taxes</p>
-                                {selectedSeller?.advanceBookingEnabled && Number(selectedSeller?.advancePaymentPercentage) > 0 && selectedProductsSubtotal > 0 && (
+                                {!offlineEventDetailsOff && selectedSeller?.advanceBookingEnabled && Number(selectedSeller?.advancePaymentPercentage) > 0 && selectedProductsSubtotal > 0 && (
                                     <div className="flex justify-between items-center bg-purple-100/60 p-2.5 rounded-xl border border-purple-200 mt-2">
                                         <div className="flex flex-col">
                                             <span className="font-black text-purple-900 text-xs">Advance Payment</span>

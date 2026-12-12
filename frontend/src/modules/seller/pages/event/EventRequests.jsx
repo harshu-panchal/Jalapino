@@ -173,6 +173,7 @@ const EventRequests = () => {
                                         {displayStatus}
                                     </span>
                                     <span className="text-sm font-medium text-slate-500">Booking ID: {req.bookingId}</span>
+                                    <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${req.bookingSource === 'OFFLINE' ? 'bg-orange-100 text-orange-700' : 'bg-teal-100 text-teal-700'}`}>{req.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span>
                                 </div>
 
                                 <div>
