@@ -184,6 +184,7 @@ const SellerDetail = () => {
                 quoteFinalPayment: data.quoteFinalPayment ?? false,
                 acceptsCOD: data.acceptsCOD ?? true,
                 acceptsRazorpay: data.acceptsRazorpay ?? true,
+                razorpayOfflineEnabled: data.razorpayOfflineEnabled ?? (data.acceptsRazorpay ?? true),
                 ticketSystemEnabled: data.ticketSystemEnabled ?? true,
                 showStandardDateTime: data.showStandardDateTime ?? false,
                 showStandardDateTimeSlot: data.showStandardDateTimeSlot ?? false,
@@ -368,6 +369,7 @@ const SellerDetail = () => {
                 paymentQrCode: seller.paymentQrCode,
                 acceptsCOD: seller.acceptsCOD,
                 acceptsRazorpay: seller.acceptsRazorpay,
+                razorpayOfflineEnabled: seller.razorpayOfflineEnabled ?? (seller.acceptsRazorpay ?? true),
                 ticketSystemEnabled: seller.ticketSystemEnabled,
                 venueVisitsEnabled: seller.venueVisitsEnabled
             };
@@ -1377,6 +1379,20 @@ const SellerDetail = () => {
                                                     checked={seller.acceptsRazorpay ?? true}
                                                     disabled={!isEditMode}
                                                     onChange={handlePermissionChange('acceptsRazorpay')}
+                                                />
+                                                <PermissionToggle
+                                                    label="Razorpay (Offline)"
+                                                    description="Allow Razorpay in seller Offline Booking"
+                                                    checked={seller.razorpayOfflineEnabled ?? (seller.acceptsRazorpay ?? true)}
+                                                    disabled={!isEditMode}
+                                                    onChange={handlePermissionChange('razorpayOfflineEnabled')}
+                                                />
+                                                <PermissionToggle
+                                                    label="Razorpay (Both)"
+                                                    description="Razorpay in both Online and Offline Booking"
+                                                    checked={(seller.acceptsRazorpay ?? true) && (seller.razorpayOfflineEnabled ?? (seller.acceptsRazorpay ?? true))}
+                                                    disabled={!isEditMode}
+                                                    onChange={(e) => { if (!isEditMode) return; const checked = e.target.checked; setSeller(prev => ({ ...prev, acceptsRazorpay: checked, razorpayOfflineEnabled: checked })); }}
                                                 />
                                                 <PermissionToggle
                                                     label="Udhar Payment"

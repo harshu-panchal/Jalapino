@@ -191,6 +191,7 @@ const PendingSellers = () => {
                         quoteFinalPayment: s.quoteFinalPayment ?? false,
                         acceptsCOD: s.acceptsCOD ?? true,
                         acceptsRazorpay: s.acceptsRazorpay ?? true,
+                        razorpayOfflineEnabled: s.razorpayOfflineEnabled ?? (s.acceptsRazorpay ?? true),
                         ticketSystemEnabled: s.ticketSystemEnabled ?? true,
                         customerImageReviewEnabled: s.customerImageReviewEnabled ?? false,
                         advanceBookingEnabled: s.advanceBookingEnabled ?? false,
@@ -386,6 +387,7 @@ const PendingSellers = () => {
                         quoteFinalPayment: s.quoteFinalPayment ?? false,
                         acceptsCOD: s.acceptsCOD ?? true,
                         acceptsRazorpay: s.acceptsRazorpay ?? true,
+                        razorpayOfflineEnabled: s.razorpayOfflineEnabled ?? (s.acceptsRazorpay ?? true),
                         ticketSystemEnabled: s.ticketSystemEnabled ?? true,
                         customerImageReviewEnabled: s.customerImageReviewEnabled ?? false,
                         advanceBookingEnabled: s.advanceBookingEnabled ?? false,
@@ -535,6 +537,20 @@ const PendingSellers = () => {
     };
 
     // Camera and file reuploading logic removed for admin side as they just mark for reupload
+
+    // Razorpay (Offline) = seller Offline Booking; Razorpay (Both) = Online + Offline together. Saved at once (DB).
+    const handleRazorpayToggle = async (changes) => {
+        if (!viewingSeller?.id) return;
+        const previous = { acceptsRazorpay: permissions.acceptsRazorpay ?? true, razorpayOfflineEnabled: permissions.razorpayOfflineEnabled ?? (permissions.acceptsRazorpay ?? true) };
+        setPermissions(prev => ({ ...prev, ...changes }));
+        try {
+            await adminApi.updateSeller(viewingSeller.id, changes);
+            toast.success('Razorpay permission updated');
+            setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, ...changes } : seller));
+        } catch (err) {
+            setPermissions(prev => ({ ...prev, ...previous }));
+        }
+    };
 
     const handleApprove = async (id) => {
         setIsProcessing(true);
@@ -1843,6 +1859,20 @@ const PendingSellers = () => {
                                                                     setPermissions(prev => ({ ...prev, acceptsRazorpay: !checked }));
                                                                 }
                                                             }}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="Razorpay (Offline)"
+                                                            description="Allow Razorpay in seller Offline Booking"
+                                                            checked={permissions.razorpayOfflineEnabled ?? (permissions.acceptsRazorpay ?? true)}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={(e) => handleRazorpayToggle({ razorpayOfflineEnabled: e.target.checked })}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="Razorpay (Both)"
+                                                            description="Razorpay in both Online and Offline Booking"
+                                                            checked={(permissions.acceptsRazorpay ?? true) && (permissions.razorpayOfflineEnabled ?? (permissions.acceptsRazorpay ?? true))}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={(e) => handleRazorpayToggle({ acceptsRazorpay: e.target.checked, razorpayOfflineEnabled: e.target.checked })}
                                                         />
                                                         <PermissionToggle
                                                             label="Physical Payment Enabled"

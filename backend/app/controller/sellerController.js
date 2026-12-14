@@ -624,3 +624,82 @@ export const saveOfflineCustomer = async (req, res) => {
     return handleResponse(res, 500, error.message);
   }
 };
+
+// Offline Booking: quotations of this seller ("Generate Quotation" -> "Offline Quotation" list).
+// GET  /seller/offline-quotations?q=<mobile or quotation no>&from=YYYY-MM-DD&to=YYYY-MM-DD
+// GET  /seller/offline-quotations/:id   -> one quotation with PDF + draft (Download / Print / Edit)
+// POST /seller/offline-quotations {id?, quotationNo, customer, amount, pdfData, draft} -> save / update
+export const listOfflineQuotations = async (req, res) => {
+  try {
+    const OfflineQuotation = (await import("../models/offlineQuotation.js")).default;
+    const filter = { seller: req.user.id };
+    const q = String(req.query.q || "").trim().slice(0, 40);
+    if (q) {
+      const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const digits = q.replace(/\D/g, "");
+      filter.$or = [
+        { quotationNo: { $regex: safe, $options: "i" } },
+        ...(digits.length > 0 && digits === q ? [{ mobile: { $regex: digits } }] : []),
+      ];
+    }
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+    if (isDay(req.query.from) || isDay(req.query.to)) {
+      filter.createdAt = {};
+      if (isDay(req.query.from)) filter.createdAt.$gte = new Date(`${req.query.from}T00:00:00.000+05:30`);
+      if (isDay(req.query.to)) filter.createdAt.$lte = new Date(`${req.query.to}T23:59:59.999+05:30`);
+    }
+    const quotations = await OfflineQuotation.find(filter)
+      .select("quotationNo customerName mobile address amount createdAt updatedAt")
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean();
+    return handleResponse(res, 200, "Offline quotations", quotations);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const getOfflineQuotation = async (req, res) => {
+  try {
+    const OfflineQuotation = (await import("../models/offlineQuotation.js")).default;
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return handleResponse(res, 404, "Quotation not found");
+    const quotation = await OfflineQuotation.findOne({ _id: req.params.id, seller: req.user.id }).lean();
+    if (!quotation) return handleResponse(res, 404, "Quotation not found");
+    return handleResponse(res, 200, "Offline quotation", quotation);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const saveOfflineQuotation = async (req, res) => {
+  try {
+    const OfflineQuotation = (await import("../models/offlineQuotation.js")).default;
+    const body = req.body || {};
+    const pdfData = String(body.pdfData || "");
+    if (!pdfData) return handleResponse(res, 400, "Quotation PDF is missing");
+    const values = {
+      customerName: String(body.customer?.name || "").trim(),
+      mobile: String(body.customer?.mobile || "").replace(/\D/g, "").slice(0, 15),
+      address: String(body.customer?.address || "").trim(),
+      amount: Math.max(0, Number(body.amount) || 0),
+      pdfData,
+      draft: typeof body.draft === "string" ? body.draft : JSON.stringify(body.draft || {}),
+    };
+    // Edit of an existing quotation -> same quotation number, updated details.
+    if (body.id && mongoose.Types.ObjectId.isValid(body.id)) {
+      const updated = await OfflineQuotation.findOneAndUpdate(
+        { _id: body.id, seller: req.user.id },
+        { $set: values },
+        { new: true }
+      ).select("quotationNo customerName mobile address amount createdAt updatedAt").lean();
+      if (updated) return handleResponse(res, 200, "Quotation updated", updated);
+    }
+    const quotationNo = String(body.quotationNo || "").trim() || `QUO-${Date.now()}`;
+    const created = await OfflineQuotation.create({ ...values, seller: req.user.id, quotationNo });
+    const { pdfData: _pdf, draft: _draft, ...result } = created.toObject();
+    return handleResponse(res, 201, "Quotation saved", result);
+  } catch (error) {
+    if (error?.code === 11000) return handleResponse(res, 409, "Quotation number already used. Please try again.");
+    return handleResponse(res, 500, error.message);
+  }
+};

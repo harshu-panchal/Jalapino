@@ -3262,6 +3262,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                 )}
                                 {/* Only details the customer actually filled are shown. */}
                                 {(() => {
+                                    if (offlineEventDetailsOff) return null; // offline Booking Mode OFF: no event type
                                     const typeName = allEventTypes?.find(t => (t.value || t._id) === activeEventType)?.name || activeEventType || eventData?.eventType || '';
                                     return typeName ? (
                                         <div className="flex justify-between gap-4 text-slate-600">
@@ -3270,6 +3271,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     ) : null;
                                 })()}
                                 {(() => {
+                                    if (offlineEventDetailsOff) return null; // offline Booking Mode OFF: no date / time / remarks
                                     // Multiple dates: show every date with its own time & remarks (remarks only if filled).
                                     if (Array.isArray(activeMultipleDates) && activeMultipleDates.length > 0) {
                                         return (
@@ -3329,7 +3331,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         if (validMins.length > 0) minCap = Math.min(...validMins);
                                         if (validMaxs.length > 0) maxCap = Math.max(...validMaxs);
                                     }
-                                    return getEventDetailRows(activeEventInfo).map(([label, value]) => (
+                                    // Offline: only when really filled (Booking Type alone is a default) and Booking Mode ON.
+                                    const summaryRows = getEventDetailRows(activeEventInfo);
+                                    const shownRows = isOfflineBooking && (offlineEventDetailsOff || summaryRows.every(([label]) => label === 'Booking Type')) ? [] : summaryRows;
+                                    return shownRows.map(([label, value]) => (
                                         <div key={label} className="flex justify-between gap-4 text-slate-600">
                                             <span className="shrink-0">{label}</span>
                                             <span className="min-w-0 break-words font-semibold text-right">

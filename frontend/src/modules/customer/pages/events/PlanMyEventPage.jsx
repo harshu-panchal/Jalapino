@@ -407,20 +407,25 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         return { name: offlineSeller.address || '', city: offlineSeller.city || '', latitude: lat, longitude: lng };
     }, [isOfflineBooking, offlineSeller?.address, offlineSeller?.city, offlineSeller?.location?.coordinates?.[0], offlineSeller?.location?.coordinates?.[1]]);
     const currentLocation = isOfflineBooking ? offlineLocation : appLocation;
-    // Offline booking only: opened from the checkout quotation "Edit" -> fill back what the seller had entered.
+    // Offline booking only: coming back from the offline checkout (back / Edit) -> fill back what this seller had entered.
+    // Not after the booking was saved (next booking starts empty), and never another seller's details.
     const [offlineEditState] = useState(() => {
         if (!isOfflineBooking) return null;
         try {
             if (sessionStorage.getItem(OFFLINE_EDIT_KEY) !== '1') return null;
             const saved = JSON.parse(sessionStorage.getItem('jalapino_offline_event_checkout') || 'null');
-            return saved?.offlineEditView ? saved : null;
+            const sameSeller = String(saved?.selectedSeller?._id || '') === String(offlineSeller?._id || '');
+            return saved?.offlineEditView && sameSeller && !saved?.offlineSavedBooking ? saved : null;
         } catch { return null; }
     });
     useEffect(() => {
         if (!isOfflineBooking) return;
         sessionStorage.removeItem(OFFLINE_EDIT_KEY);
         // New offline booking (not opened from Edit): old bill values are not carried over.
-        if (!offlineEditState) sessionStorage.removeItem('jalapino_offline_quotation_bill');
+        if (!offlineEditState) {
+            sessionStorage.removeItem('jalapino_offline_quotation_bill');
+            sessionStorage.removeItem('jalapino_offline_quotation_ref'); // new booking -> new quotation number
+        }
     }, []);
     const offlineEditView = offlineEditState?.offlineEditView || null;
     // Offline booking: walk-in customer details (entered by the seller).
@@ -734,7 +739,8 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                 // if (sorted.length > 0) setActiveCategory(sorted[0]); // Removed default selection
 
                 setEventTypes(Array.isArray(typesRes) ? typesRes : []);
-                if (typesRes?.length > 0) setSelectedType(current => current || typesRes[0].value || typesRes[0]._id);
+                // Offline booking: Event Type starts empty ("-- Select Type --"); only what the seller picks is shown.
+                if (typesRes?.length > 0 && !isOfflineBooking) setSelectedType(current => current || typesRes[0].value || typesRes[0]._id);
 
                 setBanners(Array.isArray(bannersRes) ? bannersRes : []);
             } catch (err) {

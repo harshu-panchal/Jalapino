@@ -8,7 +8,7 @@ import {
     resetPassword,
     reuploadSellerDocuments,
 } from "../controller/sellerAuthController.js";
-import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer } from "../controller/sellerController.js";
+import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer, listOfflineQuotations, getOfflineQuotation, saveOfflineQuotation } from "../controller/sellerController.js";
 import { getSellerStats, getSellerEarnings } from "../controller/sellerStatsController.js";
 import { createOfflineEventBooking, createOfflineRazorpayOrder } from "../controller/eventBookingController.js";
 import { getSellerWalletSummaryController } from "../controller/adminFinanceController.js";
@@ -67,6 +67,9 @@ router.put(
 // Offline Booking: walk-in customers of this seller (search by mobile, save on View Details).
 router.get("/offline-customers", verifyToken, allowRoles("seller"), searchOfflineCustomers);
 router.post("/offline-customers", verifyToken, allowRoles("seller"), saveOfflineCustomer);
+router.get("/offline-quotations", verifyToken, allowRoles("seller"), listOfflineQuotations);
+router.get("/offline-quotations/:id", verifyToken, allowRoles("seller"), getOfflineQuotation);
+router.post("/offline-quotations", verifyToken, allowRoles("seller"), saveOfflineQuotation);
 // Offline Booking: Razorpay for the online part, then the booking is saved (bookingSource OFFLINE).
 router.post("/offline-bookings/razorpay/create", verifyToken, allowRoles("seller"), createOfflineRazorpayOrder);
 router.post("/offline-bookings", verifyToken, allowRoles("seller"), createOfflineEventBooking);

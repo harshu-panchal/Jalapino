@@ -5,6 +5,7 @@ import { customerApi } from '../services/customerApi';
 import { getOrderStatusLabel, getLegacyStatusFromOrder } from '@/shared/utils/orderStatus';
 import { applyCloudinaryTransform } from '@/core/utils/imageUtils';
 import { useSettings } from '@/core/context/SettingsContext';
+import { useAuth } from '@core/context/AuthContext';
 import { toast } from 'sonner';
 import { useLocation } from '../context/LocationContext';
 import { useCustomerMode } from '../context/CustomerModeContext';
@@ -96,6 +97,7 @@ const OrdersPage = () => {
     const navigate = useNavigate();
     const routerLocation = useRouterLocation();
     const { settings } = useSettings();
+    const { user } = useAuth();
 
     // Event bookings carry the seller's configured advance percentage.
     // Fall back to the global setting only for legacy bookings without it.
@@ -407,7 +409,7 @@ const OrdersPage = () => {
         }
     };
 
-    // Bill PDF for one event booking, built from the same booking data (from DB) shown on the card.
+    // Bill PDF for one event booking (from DB), same Tax Invoice format as the seller's offline booking bill.
     const handleDownloadEventBill = async (booking) => {
         try {
             const { jsPDF } = await import('jspdf');
@@ -416,16 +418,35 @@ const OrdersPage = () => {
             const H = doc.internal.pageSize.getHeight();
             const M = 14;
             let y = 16;
-            const rs = (v) => `Rs. ${Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+            const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+            const num = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const money = (v) => `Rs. ${num(v)}`;
             const ensure = (h) => { if (y + h > H - 16) { doc.addPage(); y = 16; } };
-            const line = () => { doc.setDrawColor(226, 232, 240); doc.line(M, y, W - M, y); y += 5; };
-            const heading = (t) => { ensure(10); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(88, 28, 135); doc.text(t.toUpperCase(), M, y); y += 6; doc.setTextColor(30, 41, 59); };
-            const row = (label, value) => {
-                const text = doc.splitTextToSize(String(value ?? ''), W - M * 2 - 45);
-                ensure(text.length * 4.5 + 1);
-                doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(`${label}:`, M, y);
-                doc.setFont('helvetica', 'normal'); doc.text(text, M + 45, y);
-                y += text.length * 4.5 + 0.5;
+            const fmtDate = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || ''))
+                ? new Date(`${String(v).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+                : String(v || ''));
+            // Amount in words (Indian system): rupees + paise
+            const toWords = (amount) => {
+                const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+                const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+                const two = (n) => (n < 20 ? ones[n] : `${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`);
+                const three = (n) => `${n >= 100 ? `${ones[Math.floor(n / 100)]} Hundred${n % 100 ? ' ' : ''}` : ''}${n % 100 ? two(n % 100) : ''}`;
+                const words = (n) => {
+                    if (n === 0) return 'Zero';
+                    const parts = [];
+                    const crore = Math.floor(n / 10000000); n %= 10000000;
+                    const lakh = Math.floor(n / 100000); n %= 100000;
+                    const thousand = Math.floor(n / 1000); n %= 1000;
+                    if (crore) parts.push(`${words(crore)} Crore`);
+                    if (lakh) parts.push(`${two(lakh)} Lakh`);
+                    if (thousand) parts.push(`${two(thousand)} Thousand`);
+                    if (n) parts.push(three(n));
+                    return parts.join(' ');
+                };
+                const t = r2(amount);
+                const rupees = Math.floor(t);
+                const paise = Math.round((t - rupees) * 100);
+                return `${words(rupees)} Rupees${paise ? ` and ${two(paise)} Paise` : ''}`;
             };
 
             const total = Number(booking.totalAmount) || 0;
@@ -435,139 +456,245 @@ const OrdersPage = () => {
                 : booking.paymentStatus === 'PAID' ? total : booking.paymentStatus === 'ADVANCE_PAID' ? advance : 0;
             const service = (booking.services || [])[0] || {};
             const seller = service.seller || {};
+            const ob = booking.offlineBill || null; // only on bookings the seller made with Offline Booking
 
-            // Header
-            doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(185, 28, 28);
-            doc.text(settings?.appName || 'Jalpaino', M, y);
-            doc.setFontSize(12); doc.setTextColor(30, 41, 59);
-            doc.text('BOOKING BILL', W - M, y, { align: 'right' });
+            // Lines: products (same amounts as before) + offline additional charges
+            const lines = (booking.selectedProducts || []).map((p) => {
+                const qty = Number(p.quantity || 1);
+                const rate = Number(p.price || p.unitPrice || 0);
+                const amount = r2(Number(p.lineTotal || (rate * qty)) + (Number(p.gstAmount) || 0)); // + GST when 'exclusive'
+                const gst = Number(p.gstPercentage) || 0;
+                const taxable = p.gstType === 'exclusive' ? r2(amount - (Number(p.gstAmount) || 0)) : r2(amount / (1 + gst / 100));
+                const name = `${p.productId?.name || p.productName || 'Product'}${p.selectedVariant?.name ? ` (${p.selectedVariant.name})` : ''}`;
+                const notes = [];
+                if (p.selectedAddOns?.length > 0) notes.push([`Add-ons: ${p.selectedAddOns.map(a => `${a.name} (${money(a.price)})`).join(', ')}`, [100, 116, 139]]);
+                const refundRows = formatRefundRules(p.cancellationRules);
+                const policy = String(p.cancellationPolicy || '').trim();
+                if (refundRows.length > 0 || policy) notes.push([`Cancellation & Refund: ${[refundRows.join(' | '), policy].filter(Boolean).join(' - ')}`, [159, 18, 57]]);
+                return { name, notes, qty: `${qty} PCS`, qtyNum: qty, rate: r2(taxable / qty), tax: r2(amount - taxable), gst, amount, taxable };
+            });
+            (Array.isArray(ob?.charges) ? ob.charges : []).filter(c => Number(c.amount) > 0).forEach(c => lines.push({
+                name: String(c.name || '').trim() || 'Additional Charge', notes: [], qty: '1', qtyNum: 1,
+                rate: r2(c.amount), tax: r2(c.gstAmount), gst: Number(c.gst) || 0, amount: r2(c.total), taxable: r2(c.amount),
+            }));
+            const totalQty = lines.reduce((s, l) => s + l.qtyNum, 0);
+            const totalTax = r2(lines.reduce((s, l) => s + l.tax, 0));
+            const totalAmountLines = r2(lines.reduce((s, l) => s + l.amount, 0));
+            const taxableTotal = r2(totalAmountLines - totalTax);
+            const byRate = {};
+            lines.filter(l => l.gst > 0).forEach(l => { byRate[l.gst] = r2((byRate[l.gst] || 0) + l.tax); });
+
+            // ── Header ──
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(0, 0, 0);
+            doc.text('TAX INVOICE', M, y);
+            const tw = doc.getTextWidth('TAX INVOICE');
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(120, 120, 130);
+            const tag = 'ORIGINAL FOR RECIPIENT';
+            doc.setDrawColor(120, 120, 130); doc.rect(M + tw + 3, y - 3.6, doc.getTextWidth(tag) + 4, 5);
+            doc.text(tag, M + tw + 5, y);
+            y += 10;
+            doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
+            const companyName = seller.shopName || seller.businessName || seller.name || service.category?.name || settings?.appName || 'Jalpaino';
+            doc.text(doc.splitTextToSize(String(companyName), W - M * 2)[0], M, y);
             y += 6;
-            doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(100, 116, 139);
-            doc.text(`Booking ID: #${booking.bookingId || booking._id}`, W - M, y, { align: 'right' });
-            y += 4.5;
-            if (booking.createdAt) doc.text(`Booked on: ${new Date(booking.createdAt).toLocaleString('en-IN')}`, W - M, y, { align: 'right' });
-            y += 4.5;
-            doc.text(`Status: ${booking.overallStatus || ''}`, W - M, y, { align: 'right' });
-            y += 6; doc.setTextColor(30, 41, 59); line();
-
-            heading('Seller');
-            row('Name', seller.name || seller.businessName || 'Assigned Seller');
-            if (seller.phone || seller.mobile) row('Mobile', seller.phone || seller.mobile);
-            // Company name + address of the seller (from DB)
-            const companyName = seller.shopName || seller.businessName || service.category?.name;
-            if (companyName) row('Company Name', companyName);
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
             const sellerAddress = [seller.address, seller.locality, seller.city, seller.pincode]
                 .map(v => String(v || '').trim())
                 .filter((v, i, arr) => v && !arr.slice(0, i).some(prev => prev.toLowerCase().includes(v.toLowerCase())))
                 .join(', ');
-            if (sellerAddress) row('Address', sellerAddress);
-            if (String(seller.gstNumber || '').trim()) row('GST Number', String(seller.gstNumber).trim());
-            y += 2; line();
-
-            heading('Event Details');
-            row('Event', `${booking.eventType || ''} Event`);
-            if (Array.isArray(booking.multipleEvents) && booking.multipleEvents.length > 0) {
-                // Every date with its own time & remarks (remarks only if filled).
-                booking.multipleEvents.forEach((item, idx) => {
-                    const dateText = item.date ? new Date(`${String(item.date).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN') : '';
-                    const remarks = String(item.remarks || '').trim();
-                    row(`Date ${idx + 1}`, `${item.typeName ? `${item.typeName}: ` : ''}${dateText}${item.time ? ` at ${item.time}` : ''}${remarks ? ` - ${remarks}` : ''}`);
-                });
-            } else if (booking.eventDate) {
-                // Same labels as the booking form / order card: Booking Date + Booking Time Slot
-                row('Booking Date', new Date(booking.eventDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }));
-                if (booking.eventTime) row('Booking Time Slot', booking.eventTime);
-                if (String(booking.remarks || '').trim()) row('Remarks / Occasion', String(booking.remarks).trim());
+            const addrLines = doc.splitTextToSize(sellerAddress, W - M * 2);
+            if (sellerAddress) { doc.text(addrLines, M, y); y += addrLines.length * 4.3; }
+            if (seller.phone || seller.mobile) { doc.text(`Mobile: ${seller.phone || seller.mobile}`, M, y); y += 4.3; }
+            if (String(seller.gstNumber || '').trim()) {
+                doc.setFont('helvetica', 'bold'); doc.text('GSTIN:', M, y);
+                doc.setFont('helvetica', 'normal'); doc.text(String(seller.gstNumber).trim(), M + 13, y); y += 4.3;
             }
-            const rows = getEventDetailRows(booking.eventInfo || {});
-            const address = typeof booking.location === 'string' ? booking.location : booking.location?.address;
-            if (!rows.some(([label]) => label.endsWith('Location')) && address && !['Pending Address', 'Pending Location'].includes(address)) rows.push(['Location', address]);
-            rows.forEach(([label, value]) => row(label, value));
+            y += 2;
+            doc.setFillColor(0, 0, 0); doc.rect(M, y, W - M * 2, 2, 'F'); y += 2;
+            doc.setFillColor(229, 229, 229); doc.rect(M, y, W - M * 2, 10, 'F');
+            doc.setFontSize(9.5);
+            const billNo = `#${booking.bookingId || booking._id}`;
+            doc.setFont('helvetica', 'bold'); doc.text('Invoice No.:', M + 4, y + 6.3);
+            doc.setFont('helvetica', 'normal'); doc.text(billNo, M + 26, y + 6.3);
+            const dateText = booking.createdAt ? new Date(booking.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+            doc.text(dateText, W - M - 4, y + 6.3, { align: 'right' });
+            doc.setFont('helvetica', 'bold'); doc.text('Invoice Date:', W - M - 4 - doc.getTextWidth(dateText) - 2, y + 6.3, { align: 'right' });
+            y += 16;
+
+            // ── Bill To / Ship To ──
+            const half = (W - M * 2) / 2;
+            const colX = M + half + 4;
+            let yL = y; let yR = y;
+            const custName = String(ob?.customer?.name || user?.name || 'Customer');
+            const custMobile = ob?.customer?.mobile || user?.phone || user?.mobile || '';
+            const location = typeof booking.location === 'string' ? booking.location : booking.location?.address;
+            const custAddress = String(ob?.customer?.address || (location && !['Pending Address', 'Pending Location'].includes(location) ? location : '') || '').trim();
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+            doc.text('BILL TO', M, yL); doc.text('SHIP TO', colX, yR);
+            yL += 6; yR += 6;
+            doc.text(doc.splitTextToSize(custName, half - 6)[0], M, yL); doc.text(doc.splitTextToSize(custName, half - 6)[0], colX, yR);
+            yL += 5; yR += 5;
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+            if (custMobile) { doc.text(`Mobile: ${custMobile}`, M, yL); yL += 4.5; }
+            doc.text(`Status: ${booking.overallStatus || ''}`, M, yL); yL += 4.5;
+            if (custAddress) {
+                const a = doc.splitTextToSize(custAddress, half - 6);
+                doc.text(a, colX, yR); yR += a.length * 4.5;
+            }
+            const hasEventType = booking.eventType && booking.eventType !== 'Offline Booking';
+            const eventLines = [
+                hasEventType ? `Event: ${booking.eventType}` : '',
+                ...(Array.isArray(booking.multipleEvents) && booking.multipleEvents.length > 0
+                    ? booking.multipleEvents.map(item => `Date: ${item.typeName ? `${item.typeName}: ` : ''}${fmtDate(item.date)}${item.time ? ` at ${item.time}` : ''}`)
+                    : [booking.eventDate && (hasEventType || !ob) ? `Date: ${new Date(booking.eventDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}${booking.eventTime ? ` at ${booking.eventTime}` : ''}` : '']),
+            ].filter(Boolean);
+            eventLines.forEach(t => { const l = doc.splitTextToSize(t, half - 6); doc.text(l, colX, yR); yR += l.length * 4.5; });
+            y = Math.max(yL, yR) + 4;
+
+            // ── Event details (only what was filled) ──
+            const detailRows = getEventDetailRows(booking.eventInfo || {})
+                .filter(([label]) => !(ob && label === 'Booking Type' && getEventDetailRows(booking.eventInfo || {}).length === 1));
             if (booking.selectedShop?.uniqueCode || booking.selectedShop?.shopNo) {
-                row('Shop / Area', `${getBookingShopLabel(booking)}${booking.selectedShop.bookingType ? ` (${booking.selectedShop.bookingType})` : ''}`);
+                detailRows.push(['Shop / Area', `${getBookingShopLabel(booking)}${booking.selectedShop.bookingType ? ` (${booking.selectedShop.bookingType})` : ''}`]);
             }
-            y += 2; line();
-
-            // Products table
-            heading('Products');
-            const cols = [M, W - M - 75, W - M - 50, W - M];
-            ensure(8);
-            doc.setFillColor(245, 243, 255); doc.rect(M, y - 4, W - M * 2, 7, 'F');
-            doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
-            doc.text('Item', cols[0] + 1, y); doc.text('Qty', cols[1], y); doc.text('Rate', cols[2], y); doc.text('Amount', cols[3] - 1, y, { align: 'right' });
-            y += 7;
-            doc.setFont('helvetica', 'normal');
-            (booking.selectedProducts || []).forEach((p) => {
-                const name = `${p.productId?.name || p.productName || 'Product'}${p.selectedVariant?.name ? ` (${p.selectedVariant.name})` : ''}`;
-                const nameLines = doc.splitTextToSize(name, cols[1] - cols[0] - 4);
-                const rate = Number(p.price || p.unitPrice || 0);
-                const amount = Number(p.lineTotal || (rate * (p.quantity || 1))) + (Number(p.gstAmount) || 0); // + GST when 'exclusive'
-                ensure(nameLines.length * 4.5 + 2);
+            if (Array.isArray(booking.multipleEvents) && booking.multipleEvents.length > 0) {
+                booking.multipleEvents.filter(item => String(item?.remarks || '').trim()).forEach(item => detailRows.push([`Remarks (${fmtDate(item.date)})`, String(item.remarks).trim()]));
+            } else if (String(booking.remarks || '').trim()) {
+                detailRows.push(['Remarks / Occasion', String(booking.remarks).trim()]);
+            }
+            if (detailRows.length > 0) {
+                ensure(12);
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+                doc.text('EVENT DETAILS', M, y); y += 5.5;
                 doc.setFontSize(9);
-                doc.text(nameLines, cols[0] + 1, y);
-                doc.text(String(p.quantity || 1), cols[1], y);
-                doc.text(rs(rate), cols[2], y);
-                doc.text(rs(amount), cols[3] - 1, y, { align: 'right' });
-                y += nameLines.length * 4.5;
-                if (p.selectedAddOns?.length > 0) {
-                    const addOns = doc.splitTextToSize(`Add-ons: ${p.selectedAddOns.map(a => `${a.name} (${rs(a.price)})`).join(', ')}`, W - M * 2 - 6);
-                    ensure(addOns.length * 4);
-                    doc.setFontSize(8); doc.setTextColor(100, 116, 139);
-                    doc.text(addOns, cols[0] + 3, y); y += addOns.length * 4;
-                    doc.setTextColor(30, 41, 59);
+                const colW = (W - M * 2) / 2;
+                for (let i = 0; i < detailRows.length; i += 2) {
+                    const pair = detailRows.slice(i, i + 2).map(([label, value]) => doc.splitTextToSize(`${label}: ${value}`, colW - 6));
+                    const h = Math.max(...pair.map(p => p.length)) * 4.3;
+                    ensure(h + 1);
+                    doc.setFont('helvetica', 'normal');
+                    pair.forEach((p, idx) => doc.text(p, idx === 0 ? M : M + colW + 4, y));
+                    y += h;
                 }
-                if (Number(p.gstPercentage) > 0) {
-                    ensure(4);
-                    doc.setFontSize(8); doc.setTextColor(100, 116, 139);
-                    doc.text(p.gstType === 'exclusive' ? `+ GST ${p.gstPercentage}% (Exclude): ${rs(p.gstAmount)}` : `GST ${p.gstPercentage}% (Include in price)`, cols[0] + 3, y); y += 4;
-                    doc.setTextColor(30, 41, 59);
-                }
-                const refundRows = formatRefundRules(p.cancellationRules);
-                const policy = String(p.cancellationPolicy || '').trim();
-                if (refundRows.length > 0 || policy) {
-                    const txt = doc.splitTextToSize(`Cancellation & Refund: ${[refundRows.join(' | '), policy].filter(Boolean).join(' - ')}`, W - M * 2 - 6);
-                    ensure(txt.length * 4);
-                    doc.setFontSize(8); doc.setTextColor(159, 18, 57);
-                    doc.text(txt, cols[0] + 3, y); y += txt.length * 4;
-                    doc.setTextColor(30, 41, 59);
-                }
-                y += 2;
-            });
-            line();
+                y += 4;
+            }
 
-            // Totals (same numbers as the booking card)
-            const totalRow = (label, value, bold = false) => {
-                ensure(6);
-                doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(bold ? 11 : 9.5);
-                doc.text(label, W - M - 60, y); doc.text(value, W - M - 1, y, { align: 'right' });
-                y += bold ? 6.5 : 5.5;
+            // ── Items table ──
+            const cQty = M + 105; const cRate = M + 130; const cTax = M + 155; const cAmt = W - M - 2;
+            const tableHead = () => {
+                doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.5); doc.line(M, y, W - M, y);
+                y += 6;
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+                doc.text('ITEMS/SERVICES', M + 2, y);
+                doc.text('QTY.', cQty, y, { align: 'right' }); doc.text('RATE', cRate, y, { align: 'right' });
+                doc.text('TAX', cTax, y, { align: 'right' }); doc.text('AMOUNT', cAmt, y, { align: 'right' });
+                y += 3; doc.line(M, y, W - M, y); doc.setLineWidth(0.2);
+                y += 6;
             };
-            totalRow('Total Amount', rs(total), true);
-            doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(100, 116, 139);
-            doc.text('Inclusive of all taxes', W - M - 1, y - 2, { align: 'right' });
-            doc.setTextColor(30, 41, 59); y += 2;
-            totalRow('Payment Mode', String(booking.paymentMode || 'ONLINE'));
-            totalRow('Payment Status', String(booking.paymentStatus || 'PENDING'));
-            totalRow('Amount Paid', rs(paid));
-            if (booking.overallStatus !== 'CANCELLED') totalRow('Balance Due', rs(Math.max(0, total - paid)), true);
+            tableHead();
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+            lines.forEach((l) => {
+                const nameLines = doc.splitTextToSize(l.name, cQty - M - 22);
+                doc.setFontSize(7.5);
+                const noteLines = l.notes.map(([t, color]) => [doc.splitTextToSize(t, cQty - M - 22), color]);
+                doc.setFontSize(9.5);
+                const notesH = noteLines.reduce((s, [t]) => s + t.length * 3.5, 0);
+                const h = Math.max(nameLines.length * 4.5 + notesH, l.gst > 0 ? 8 : 4.5) + 3;
+                if (y + h > H - 20) { doc.addPage(); y = 16; tableHead(); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); }
+                doc.text(nameLines, M + 2, y);
+                doc.text(l.qty, cQty, y, { align: 'right' });
+                doc.text(num(l.rate), cRate, y, { align: 'right' });
+                doc.text(num(l.tax), cTax, y, { align: 'right' });
+                if (l.gst > 0) { doc.setFontSize(7.5); doc.setTextColor(100, 100, 100); doc.text(`(${l.gst}%)`, cTax, y + 3.8, { align: 'right' }); doc.setFontSize(9.5); doc.setTextColor(0, 0, 0); }
+                doc.text(num(l.amount), cAmt, y, { align: 'right' });
+                let yn = y + nameLines.length * 4.5 - 0.5;
+                noteLines.forEach(([t, color]) => {
+                    doc.setFontSize(7.5); doc.setTextColor(...color);
+                    doc.text(t, M + 3, yn); yn += t.length * 3.5;
+                });
+                doc.setFontSize(9.5); doc.setTextColor(0, 0, 0);
+                y += h - 3;
+                doc.setDrawColor(220, 220, 220); doc.line(M, y, W - M, y);
+                y += 6;
+            });
+            ensure(14);
+            y += 2;
+            doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.5); doc.line(M, y, W - M, y);
+            y += 6;
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+            doc.text('SUBTOTAL', M + 2, y);
+            doc.text(String(totalQty), cQty, y, { align: 'right' });
+            doc.text(money(totalTax), cTax, y, { align: 'right' });
+            doc.text(money(totalAmountLines), cAmt, y, { align: 'right' });
+            y += 3; doc.line(M, y, W - M, y); doc.setLineWidth(0.2);
+            y += 6;
+
+            // ── Left: remarks · Right: tax summary, totals & payment (same numbers as the booking card) ──
+            ensure(60);
+            const startY = y;
+            const lx = M + 2; const rLabel = W - M - 40; const rVal = W - M - 2;
+            let yr = startY;
+            const sumRow = (label, value, bold = false) => {
+                doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(bold ? 10 : 9.5);
+                doc.text(label, rLabel, yr, { align: 'right' }); doc.text(value, rVal, yr, { align: 'right' });
+                yr += 5;
+            };
+            sumRow('Taxable Amount', money(taxableTotal));
+            Object.keys(byRate).map(Number).sort((a, b) => a - b).forEach(rate => {
+                const cgst = r2(byRate[rate] / 2);
+                const sgst = r2(byRate[rate] - cgst);
+                sumRow(`CGST @${rate / 2}%`, money(cgst));
+                sumRow(`SGST @${rate / 2}%`, money(sgst));
+            });
+            if (Number(ob?.discount?.amount) > 0) sumRow(`Discount After Tax${ob.discount.type === 'percent' ? ` (${ob.discount.value}%)` : ''}`, `- ${money(ob.discount.amount)}`);
+            if (Number(ob?.tcs?.amount) > 0) sumRow(`TCS @${ob.tcs.percent}%`, money(ob.tcs.amount));
+            if (Number(ob?.roundOff)) sumRow('Round Off', `${Number(ob.roundOff) > 0 ? '+' : '-'} ${money(Math.abs(Number(ob.roundOff)))}`);
+            doc.setDrawColor(120, 120, 120); doc.line(rLabel - 45, yr - 2.5, rVal, yr - 2.5); yr += 2;
+            sumRow('Total Amount', money(total), true);
+            doc.line(rLabel - 45, yr - 2.5, rVal, yr - 2.5); yr += 2;
+            sumRow('Payment Mode', String(booking.paymentMode || 'ONLINE'));
+            sumRow('Payment Status', String(booking.paymentStatus || 'PENDING'));
+            sumRow('Amount Paid', money(paid));
+            if (booking.overallStatus !== 'CANCELLED') sumRow('Balance Due', money(Math.max(0, total - paid)), true);
+            yr += 4;
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+            doc.text('Total Amount (in words)', rVal, yr, { align: 'right' }); yr += 5;
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+            doc.splitTextToSize(toWords(total), 85).forEach(t => { doc.text(t, rVal, yr, { align: 'right' }); yr += 4.5; });
+
+            let yl = startY;
+            const remarks = String(ob?.remarks || '').trim();
+            if (remarks) {
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+                doc.text('REMARKS', lx, yl); yl += 5;
+                doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+                const r = doc.splitTextToSize(remarks, 80);
+                doc.text(r, lx, yl); yl += r.length * 4.5;
+            }
+            y = Math.max(yr, yl);
 
             const cr = booking.cancellationRefund;
             if (booking.overallStatus === 'CANCELLED' && cr?.cancelledAt) {
-                y += 2; line();
-                heading('Cancellation & Refund');
-                row('Cancelled on', new Date(cr.cancelledAt).toLocaleString('en-IN'));
-                row('Refund Amount', rs(cr.refundAmount));
+                ensure(30); y += 4;
+                doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.5); doc.line(M, y, W - M, y); doc.setLineWidth(0.2);
+                y += 6;
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+                doc.text('CANCELLATION & REFUND', M, y); y += 5.5;
                 const status = {
                     CREDITED_TO_WALLET: 'Refunded to wallet',
-                    REFUNDED_TO_ACCOUNT: `Refunded to original payment method (${rs(cr.accountRefundAmount)})`,
-                    ACCOUNT_AND_WALLET: `${rs(cr.accountRefundAmount)} to account + ${rs(cr.walletRefundAmount)} to wallet`,
+                    REFUNDED_TO_ACCOUNT: `Refunded to original payment method (${money(cr.accountRefundAmount)})`,
+                    ACCOUNT_AND_WALLET: `${money(cr.accountRefundAmount)} to account + ${money(cr.walletRefundAmount)} to wallet`,
                     PROCESSING: 'Refund is being processed',
                     PENDING_REVIEW: 'Refund under review',
                 }[cr.refundStatus] || 'No refund';
-                row('Refund Status', status);
+                doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+                [['Cancelled on', new Date(cr.cancelledAt).toLocaleString('en-IN')], ['Refund Amount', money(cr.refundAmount)], ['Refund Status', status]].forEach(([label, value]) => {
+                    const t = doc.splitTextToSize(`${label}: ${value}`, W - M * 2);
+                    ensure(t.length * 4.5); doc.text(t, M, y); y += t.length * 4.5;
+                });
             }
 
-            ensure(14); y += 6;
+            ensure(14); y += 8;
             doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(148, 163, 184);
             doc.text('This is a computer-generated bill and does not need a signature.', W / 2, y, { align: 'center' });
 

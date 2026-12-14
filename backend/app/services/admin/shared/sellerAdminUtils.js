@@ -161,6 +161,7 @@ export function formatSellerApplication(seller) {
     quoteFinalPayment: seller.quoteFinalPayment || false,
     acceptsCOD: seller.acceptsCOD !== undefined ? seller.acceptsCOD : true,
     acceptsRazorpay: seller.acceptsRazorpay !== undefined ? seller.acceptsRazorpay : true,
+    razorpayOfflineEnabled: seller.razorpayOfflineEnabled !== undefined ? seller.razorpayOfflineEnabled : (seller.acceptsRazorpay !== undefined ? seller.acceptsRazorpay : true),
     ticketSystemEnabled: seller.ticketSystemEnabled !== undefined ? seller.ticketSystemEnabled : true,
     customerImageReviewEnabled: seller.customerImageReviewEnabled || false,
     videoUploadEnabled: seller.videoUploadEnabled || false,

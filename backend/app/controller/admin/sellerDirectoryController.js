@@ -311,6 +311,7 @@ export const updateSellerDetails = async (req, res) => {
     if (quoteFinalPayment !== undefined) updateData.quoteFinalPayment = quoteFinalPayment;
     if (acceptsCOD !== undefined) updateData.acceptsCOD = acceptsCOD;
     if (acceptsRazorpay !== undefined) updateData.acceptsRazorpay = acceptsRazorpay;
+    if (typeof req.body.razorpayOfflineEnabled === 'boolean') updateData.razorpayOfflineEnabled = req.body.razorpayOfflineEnabled;
     if (customerImageReviewEnabled !== undefined) updateData.customerImageReviewEnabled = customerImageReviewEnabled;
     if (advanceBookingEnabled !== undefined) updateData.advanceBookingEnabled = advanceBookingEnabled;
     if (reviewCategoriesEnabled !== undefined) updateData.reviewCategoriesEnabled = reviewCategoriesEnabled;

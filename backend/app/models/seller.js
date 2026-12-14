@@ -575,6 +575,11 @@ const sellerSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    // Razorpay in the seller panel Offline Booking (admin toggle). acceptsRazorpay = user app (online).
+    // Not set yet = same as acceptsRazorpay (as before).
+    razorpayOfflineEnabled: {
+      type: Boolean
+    },
     quoteCustomerApproval: {
       type: Boolean,
       default: false

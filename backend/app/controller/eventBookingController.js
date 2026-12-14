@@ -1607,10 +1607,10 @@ const offPositive = (v) => { const n = parseFloat(v); return Number.isFinite(n) 
 export const createOfflineRazorpayOrder = async (req, res) => {
     try {
         const sellerId = req.user.id || req.user._id;
-        const seller = await Seller.findById(sellerId).select('acceptsRazorpay').lean();
+        const seller = await Seller.findById(sellerId).select('acceptsRazorpay razorpayOfflineEnabled').lean();
         if (!seller) return handleResponse(res, 404, 'Seller not found');
         // Same admin toggle as online booking (Payment Options > Razorpay).
-        if (seller.acceptsRazorpay === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
+        if ((seller.razorpayOfflineEnabled ?? seller.acceptsRazorpay) === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
         const amount = offRound2(req.body?.amount);
         if (!(amount > 0)) return handleResponse(res, 400, 'Amount must be more than 0');
         const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
@@ -1633,7 +1633,7 @@ export const createOfflineEventBooking = async (req, res) => {
         const sellerId = req.user.id || req.user._id;
         const { offlineCustomer = {}, eventData = {}, selectedCategories = [], selectedProducts = [], selectedShop = null, bill = {}, payment = {} } = req.body || {};
 
-        const seller = await Seller.findById(sellerId).select('bookingMode acceptsRazorpay udharPaymentEnabled mixPaymentEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
+        const seller = await Seller.findById(sellerId).select('bookingMode acceptsRazorpay razorpayOfflineEnabled udharPaymentEnabled mixPaymentEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
         if (!seller) return handleResponse(res, 404, 'Seller not found');
         if (seller.bookingMode === 'online') return handleResponse(res, 400, 'Offline booking is not available for this seller.');
 
@@ -1726,7 +1726,7 @@ export const createOfflineEventBooking = async (req, res) => {
         const online = offRound2(received - cash);
         let razorpayRecord = null;
         if (online > 0) {
-            if (seller.acceptsRazorpay === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
+            if ((seller.razorpayOfflineEnabled ?? seller.acceptsRazorpay) === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
             const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment.razorpay || {};
             if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return handleResponse(res, 400, `Please collect the online amount ₹${online} with Razorpay first.`);
             const expectedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex');

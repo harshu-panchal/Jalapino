@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CelebrationIcon from '@mui/icons-material/Celebration';
@@ -105,6 +106,25 @@ const getEventDetailRows = (info = {}) => {
     ];
     return rows.filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '' && String(value).trim() !== '0');
 };
+
+// Offline booking: event details only when the seller really filled them (Booking Type alone is a default)
+// and Booking Mode is ON. Online booking uses getEventDetailRows as before.
+const getOfflineEventDetailRows = (info, detailsOff) => {
+    const rows = getEventDetailRows(info || {});
+    return detailsOff || rows.every(([label]) => label === 'Booking Type') ? [] : rows;
+};
+
+// Offline booking: the quotation being edited (from the Offline Quotation list) -> same number is updated.
+const OFFLINE_QUOTATION_REF_KEY = 'jalapino_offline_quotation_ref';
+const readQuotationRef = () => {
+    try { return JSON.parse(sessionStorage.getItem(OFFLINE_QUOTATION_REF_KEY) || 'null'); } catch { return null; }
+};
+// Selected products in the format the offline booking page restores (productId, qty, variant, add-ons...).
+const toProductsDraft = (products) => (Array.isArray(products) ? products : [])
+    .filter(p => p?._id)
+    .map(({ _id, quantity, selectedColors = [], selectedVariant, price, salePrice, selectedAddOns = [] }) => ({
+        productId: _id, quantity: Number(quantity) || 1, selectedColors, selectedVariant, price, salePrice, selectedAddOns,
+    }));
 
 const EventCheckoutPage = () => {
     const { state: routeState, pathname } = useLocation();
@@ -214,7 +234,9 @@ const EventCheckoutPage = () => {
     // With Udhar ON, only the 'Received Now' part is split; the rest stays Udhar.
     const [billMix, setBillMix] = useState(() => savedBill?.mix || { on: false, cash: '' });
     // Offline payment options from the admin Payment Options (seller profile, DB): Online = Razorpay ON, Cash = COD ON.
-    const razorpayAllowed = isOfflineBooking && (user?.acceptsRazorpay ?? selectedSeller?.acceptsRazorpay) !== false;
+    // Offline: admin 'Razorpay (Offline)' toggle (not set yet = same as Razorpay (Online), as before).
+    const razorpaySeller = user?.acceptsRazorpay !== undefined || user?.razorpayOfflineEnabled !== undefined ? user : selectedSeller;
+    const razorpayAllowed = isOfflineBooking && (razorpaySeller?.razorpayOfflineEnabled ?? razorpaySeller?.acceptsRazorpay) !== false;
     const cashAllowed = isOfflineBooking && ((user?.acceptsCOD ?? selectedSeller?.acceptsCOD) !== false || !razorpayAllowed);
     // Mix = part Cash + part Razorpay, so Cash and Razorpay must both be allowed too.
     const mixAllowed = isOfflineBooking && Boolean(user?.mixPaymentEnabled ?? selectedSeller?.mixPaymentEnabled) && razorpayAllowed && cashAllowed;
@@ -276,7 +298,10 @@ const EventCheckoutPage = () => {
         try {
             const res = await axiosInstance.post('/seller/offline-bookings', {
                 offlineCustomer,
-                eventData,
+                // Booking Mode OFF: no event type / date / time / remarks / event details are saved.
+                eventData: offlineEventDetailsOff
+                    ? { ...(eventData || {}), eventType: '', date: '', time: '', multipleEvents: [], remarks: '', guestCount: '', eventInfo: {} }
+                    : (getOfflineEventDetailRows(eventData?.eventInfo, offlineEventDetailsOff).length > 0 ? eventData : { ...(eventData || {}), eventInfo: {} }),
                 selectedCategories,
                 selectedShop,
                 selectedProducts: selectedProducts.map((p) => {
@@ -307,8 +332,11 @@ const EventCheckoutPage = () => {
         }
     };
     // Offline: after "Generate Quotation" an Edit button opens the offline booking page with the same details.
-    const [quotationGenerated, setQuotationGenerated] = useState(false);
-    const handleEditQuotation = () => {
+    // Stays shown when this booking already has a quotation (opened with Edit, or generated before going back).
+    const [quotationGenerated, setQuotationGenerated] = useState(() => isOfflineBooking && Boolean(readQuotationRef()?.id));
+    // Offline: what the seller filled is kept, so going back from this page (back arrow, browser back
+    // or Edit) opens the offline booking page filled. After the booking is saved it starts fresh.
+    const persistOfflineDraft = () => {
         try {
             sessionStorage.setItem('jalapino_offline_quotation_edit', '1');
             const itemRates = {};
@@ -325,8 +353,119 @@ const EventCheckoutPage = () => {
                 })));
             }
         } catch { /* storage blocked */ }
-        navigate(backPath);
     };
+    // Offline Quotation list (DB): search by mobile / quotation no., date range, Download Data, PDF, Print, Edit.
+    const [quotationListOpen, setQuotationListOpen] = useState(false);
+    const [quotationList, setQuotationList] = useState([]);
+    const [quotationLoading, setQuotationLoading] = useState(false);
+    const [quotationFilter, setQuotationFilter] = useState({ q: '', from: '', to: '' });
+    // This booking's quotation (Edit / generated before) is updated with what is on this page first,
+    // so the list, Download PDF and Print show the latest details (same quotation number).
+    const quotationSyncRef = useRef(false);
+    const openQuotationList = async () => {
+        if (quotationSyncRef.current) return;
+        if (readQuotationRef()?.id && !savedBooking) {
+            quotationSyncRef.current = true;
+            try { await handleBill('quotation'); } finally { quotationSyncRef.current = false; }
+        }
+        setQuotationListOpen(true);
+    };
+    useEffect(() => {
+        if (!quotationListOpen) return undefined;
+        const timer = setTimeout(async () => {
+            setQuotationLoading(true);
+            try {
+                const res = await axiosInstance.get('/seller/offline-quotations', { params: { q: quotationFilter.q.trim() || undefined, from: quotationFilter.from || undefined, to: quotationFilter.to || undefined } });
+                setQuotationList(res?.data?.results || res?.data?.result || []);
+            } catch (error) {
+                toast.error(error?.response?.data?.message || 'Could not load quotations');
+            } finally {
+                setQuotationLoading(false);
+            }
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [quotationListOpen, quotationFilter]);
+    // While the Offline Quotation list is open only the list scrolls, not the checkout page behind it.
+    useEffect(() => {
+        if (!quotationListOpen) return undefined;
+        const html = document.documentElement;
+        const prev = [document.body.style.overflow, html.style.overflow];
+        document.body.style.overflow = 'hidden';
+        html.style.overflow = 'hidden';
+        return () => { document.body.style.overflow = prev[0]; html.style.overflow = prev[1]; };
+    }, [quotationListOpen]);
+    const quoteDate = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+    const quoteTime = (v) => (v ? new Date(v).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : '');
+    // Download Data: only Customer Name, Mobile No., Address, Date, Time (Excel opens the CSV).
+    const handleQuotationData = () => {
+        if (quotationList.length === 0) { toast.error('No quotations to download'); return; }
+        const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const rows = [['Customer Name', 'Mobile No.', 'Address', 'Date', 'Time'], ...quotationList.map(q => [q.customerName, q.mobile, q.address, quoteDate(q.createdAt), quoteTime(q.createdAt)])];
+        const blob = new Blob([`﻿${rows.map(r => r.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'Offline_Quotations.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const fetchQuotation = async (id) => {
+        const res = await axiosInstance.get(`/seller/offline-quotations/${id}`);
+        const q = res?.data?.result;
+        if (!q?._id) throw new Error('Quotation not found');
+        return q;
+    };
+    const quotationPdfUrl = (q) => {
+        const bytes = Uint8Array.from(atob(q.pdfData || ''), c => c.charCodeAt(0));
+        return URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    };
+    const handleQuotationPdf = async (row, print = false) => {
+        try {
+            const q = await fetchQuotation(row._id);
+            const url = quotationPdfUrl(q);
+            const download = () => {
+                const a = document.createElement('a');
+                a.href = url; a.download = `Quotation_${q.quotationNo}.pdf`;
+                document.body.appendChild(a); a.click(); a.remove();
+            };
+            if (!print) { download(); return; }
+            // Print: browser print of the same PDF (popup blocked, e.g. mobile app -> download instead).
+            const win = window.open(url, '_blank');
+            if (!win) { download(); return; }
+            try { win.addEventListener('load', () => { try { win.print(); } catch { /* viewer prints */ } }); } catch { /* viewer prints */ }
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || 'Could not open the quotation');
+        }
+    };
+    // Edit: opens the offline booking page with this quotation's details (same as coming back from checkout).
+    const handleQuotationEdit = async (row) => {
+        try {
+            const q = await fetchQuotation(row._id);
+            const draft = JSON.parse(q.draft || '{}');
+            if (!draft?.checkout?.selectedSeller) throw new Error('This quotation can not be edited');
+            const sellerId = draft.checkout.selectedSeller._id || 'seller';
+            sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(draft.checkout));
+            if (draft.bill) sessionStorage.setItem('jalapino_offline_quotation_bill', JSON.stringify(draft.bill));
+            else sessionStorage.removeItem('jalapino_offline_quotation_bill');
+            const productsDraft = Array.isArray(draft.products) && draft.products.length > 0 ? draft.products : toProductsDraft(draft.checkout.selectedProducts);
+            if (productsDraft.length > 0) sessionStorage.setItem(`jalapino_offline_event_products_${sellerId}`, JSON.stringify(productsDraft));
+            sessionStorage.setItem(OFFLINE_QUOTATION_REF_KEY, JSON.stringify({ id: q._id, quotationNo: q.quotationNo }));
+            sessionStorage.setItem('jalapino_offline_quotation_edit', '1');
+            setQuotationListOpen(false);
+            navigate(backPath);
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || 'Could not open the quotation');
+        }
+    };
+    useEffect(() => {
+        if (!isOfflineBooking || !eventData) return;
+        if (savedBooking) {
+            sessionStorage.removeItem('jalapino_offline_quotation_edit');
+            sessionStorage.removeItem('jalapino_offline_quotation_bill');
+            return;
+        }
+        persistOfflineDraft();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [savedBooking, billCharges, billDiscount, billRoundOff, billTcs, billRemarks, billUdhar, billMix, billPayMode, billItemEdits]);
 
     // Tax Invoice PDF (download / print). Item GST % comes from the product HSN (DB, /hsn/active);
     // Include: tax = amount - amount / (1 + GST%); Exclude: tax = GST% on top of the price. Totals are the same as the screen.
@@ -380,7 +519,9 @@ const EventCheckoutPage = () => {
             // Quotation: same layout, titled QUOTATION (no payment rows).
             const isQuote = mode === 'quotation';
             const now = new Date();
-            const billNo = savedForBill?.bookingId || `${isQuote ? 'QUO' : 'BILL'}-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-6)}`;
+            // Quotation opened with "Edit" from the Offline Quotation list keeps its own number.
+            const quoteRef = isQuote ? readQuotationRef() : null;
+            const billNo = savedForBill?.bookingId || quoteRef?.quotationNo || `${isQuote ? 'QUO' : 'BILL'}-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-6)}`;
 
             // Lines: products (GST from HSN; Include = inside the price, Exclude = added on top) + additional charges (amount + GST)
             const lines = selectedProducts.map((product) => {
@@ -457,7 +598,7 @@ const EventCheckoutPage = () => {
                 const a = doc.splitTextToSize(String(offlineCustomer.address).trim(), half - 6);
                 doc.text(a, colX, yR); yR += a.length * 4.5;
             }
-            const eventLines = [
+            const eventLines = offlineEventDetailsOff ? [] : [
                 eventData?.eventType && eventData.eventType !== 'Not selected' ? `Event: ${eventData.eventType}` : '',
                 ...(Array.isArray(eventData?.multipleEvents) && eventData.multipleEvents.length > 0
                     ? eventData.multipleEvents.map(item => `Date: ${fmtDate(item.date)}${item.time ? ` at ${item.time}` : ''}`)
@@ -468,7 +609,7 @@ const EventCheckoutPage = () => {
 
             // ── Event details: every field the seller filled (same rows as "Your Event Details" on the screen) ──
             const detailRows = [
-                ...getEventDetailRows(eventData?.eventInfo || {}),
+                ...getOfflineEventDetailRows(eventData?.eventInfo, offlineEventDetailsOff),
                 ...(Array.isArray(eventData?.multipleEvents) && eventData.multipleEvents.length > 0
                     ? eventData.multipleEvents.filter(item => String(item?.remarks || '').trim()).map(item => [`Remarks (${fmtDate(item.date)})`, String(item.remarks).trim()])
                     : (String(eventData?.remarks || '').trim() ? [['Event Remarks', String(eventData.remarks).trim()]] : [])),
@@ -582,11 +723,32 @@ const EventCheckoutPage = () => {
             }
 
             const fileName = `${isQuote ? 'Quotation' : 'Bill'}_${billNo}.pdf`;
-            if (isQuote || mode === 'generate') {
-                // Generate Quotation / Generate Bill: open to view (popup blocked, e.g. mobile app -> download).
+            if (isQuote) {
+                // Generate Quotation: saved in the DB (Offline Quotation list: Download PDF / Print / Edit).
+                persistOfflineDraft();
+                const draft = {
+                    checkout: { ...(state || {}), offlineSavedBooking: undefined },
+                    bill: JSON.parse(sessionStorage.getItem('jalapino_offline_quotation_bill') || 'null'),
+                    // Products for Edit: from this checkout (same fields the offline booking page restores).
+                    products: toProductsDraft(selectedProducts),
+                };
+                const res = await axiosInstance.post('/seller/offline-quotations', {
+                    id: quoteRef?.id || undefined,
+                    quotationNo: billNo,
+                    customer: offlineCustomer,
+                    amount: billGrandTotal,
+                    pdfData: doc.output('datauristring').split(',')[1] || '',
+                    draft: JSON.stringify(draft),
+                });
+                const saved = res?.data?.result;
+                if (!saved?._id) throw new Error('Could not save the quotation');
+                try { sessionStorage.setItem(OFFLINE_QUOTATION_REF_KEY, JSON.stringify({ id: saved._id, quotationNo: saved.quotationNo })); } catch { /* storage blocked */ }
+                setQuotationGenerated(true);
+                toast.success(`Quotation ${saved.quotationNo} saved`);
+            } else if (mode === 'generate') {
+                // Generate Bill: open to view (popup blocked, e.g. mobile app -> download).
                 const win = window.open(doc.output('bloburl'), '_blank');
                 if (!win) doc.save(fileName);
-                if (isQuote) setQuotationGenerated(true);
             } else if (mode === 'print') {
                 doc.autoPrint();
                 const win = window.open(doc.output('bloburl'), '_blank');
@@ -596,7 +758,9 @@ const EventCheckoutPage = () => {
             }
         } catch (error) {
             console.error('Bill PDF failed:', error);
-            toast.error('Could not create the bill. Please try again.');
+            toast.error(mode === 'quotation'
+                ? (error?.response?.data?.message || 'Could not save the quotation. Please try again.')
+                : 'Could not create the bill. Please try again.');
         }
     };
 
@@ -704,7 +868,7 @@ const EventCheckoutPage = () => {
                     {/* Customer Event Details Card */}
                     {(() => {
                         // Exactly what the customer filled for this booking (same rows as Plan Summary).
-                        const rows = getEventDetailRows(eventData?.eventInfo || {});
+                        const rows = isOfflineBooking ? getOfflineEventDetailRows(eventData?.eventInfo, offlineEventDetailsOff) : getEventDetailRows(eventData?.eventInfo || {});
                         if (rows.length === 0) return null;
 
                         return (
@@ -732,13 +896,13 @@ const EventCheckoutPage = () => {
                         <h2 className="font-bold text-lg text-slate-800 mb-4 border-b pb-2">Booking Summary</h2>
                         <div className="space-y-3">
                             {/* Only filled values are shown (no empty rows). */}
-                            {eventData?.eventType && (
+                            {!offlineEventDetailsOff && eventData?.eventType && (
                                 <div className="flex justify-between">
                                     <span className="text-slate-500">Event Type</span>
                                     <span className="font-semibold text-slate-800 capitalize">{eventData.eventType}</span>
                                 </div>
                             )}
-                            {Array.isArray(eventData?.multipleEvents) && eventData.multipleEvents.length > 0 ? (
+                            {offlineEventDetailsOff ? null : Array.isArray(eventData?.multipleEvents) && eventData.multipleEvents.length > 0 ? (
                                 <div>
                                     <span className="text-slate-500">Dates & Remarks</span>
                                     <div className="mt-1 space-y-1">
@@ -1007,7 +1171,6 @@ const EventCheckoutPage = () => {
                                                 </div>
                                                 <div className="flex shrink-0 flex-col items-end gap-1">
                                                     <span className="text-sm font-bold text-slate-800">₹{fmt2(lineAmount)}</span>
-                                                    <button type="button" onClick={() => setBillEditingKey(editing ? null : key)} className="rounded-full border border-slate-200 px-3 py-0.5 text-[11px] font-bold text-indigo-600">{editing ? 'DONE' : 'EDIT'}</button>
                                                 </div>
                                             </div>
                                             {editing && (
@@ -1116,6 +1279,33 @@ const EventCheckoutPage = () => {
                                 <span className="font-black text-xl text-purple-700">₹{fmt2(billGrandTotal)}</span>
                             </div>
 
+                            {/* Notes (remarks on the bill) */}
+                            {billOpen.notes ? (
+                                <div className="flex items-start gap-2">
+                                    <button type="button" onClick={() => { setBillRemarks(''); setBillOpen(prev => ({ ...prev, notes: false })); }} className="mt-2 h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+                                    <textarea rows={2} value={billRemarks} onChange={(e) => setBillRemarks(e.target.value)} placeholder="Notes for the bill" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-purple-400" />
+                                </div>
+                            ) : (
+                                <div className="text-right">
+                                    <button type="button" onClick={() => setBillOpen(prev => ({ ...prev, notes: true }))} className="text-sm font-bold text-indigo-700">+ Notes</button>
+                                </div>
+                            )}
+                            </fieldset>
+
+                            <div className="grid grid-cols-1 gap-3">
+                                <button type="button" onClick={() => handleBill('quotation')} className="rounded-xl border border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Generate Quotation</button>
+                                {quotationGenerated && (
+                                    <button type="button" onClick={openQuotationList} className="rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-sm font-bold text-amber-700 active:scale-95 transition-transform">Offline Quotation</button>
+                                )}
+                                <button type="button" onClick={() => handleBill('generate')} className="rounded-xl bg-indigo-700 py-3.5 text-base font-bold text-white shadow-md active:scale-95 transition-transform">Generate Bill</button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                                <button type="button" onClick={() => handleBill('download')} className="rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform">Download Bill</button>
+                                <button type="button" onClick={() => handleBill('print')} className="rounded-xl border-2 border-purple-200 bg-white py-3 text-sm font-bold text-purple-700 active:scale-95 transition-transform">Print Bill</button>
+                            </div>
+
+                            <fieldset disabled={billLocked} className="m-0 min-w-0 space-y-4 border-0 p-0">
+
                             {/* Received Amount (billing-app format). Received less than total (Balance = Udhar) only when the admin
                                 turned Udhar ON for this seller (DB). Mix Payment has its own switch below (admin ON). */}
                             <div className="-mx-5 space-y-2 border-y border-slate-100 px-5 py-3">
@@ -1176,18 +1366,6 @@ const EventCheckoutPage = () => {
                                 </div>
                             )}
 
-                            {/* Notes (remarks on the bill) */}
-                            {billOpen.notes ? (
-                                <div className="flex items-start gap-2">
-                                    <button type="button" onClick={() => { setBillRemarks(''); setBillOpen(prev => ({ ...prev, notes: false })); }} className="mt-2 h-6 w-6 shrink-0 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
-                                    <textarea rows={2} value={billRemarks} onChange={(e) => setBillRemarks(e.target.value)} placeholder="Notes for the bill" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-purple-400" />
-                                </div>
-                            ) : (
-                                <div className="text-right">
-                                    <button type="button" onClick={() => setBillOpen(prev => ({ ...prev, notes: true }))} className="text-sm font-bold text-indigo-700">+ Notes</button>
-                                </div>
-                            )}
-
                             </fieldset>
 
                             {/* Online part: collect with Razorpay (admin ON for this seller) */}
@@ -1208,19 +1386,93 @@ const EventCheckoutPage = () => {
                                     <span className="block text-[11px] font-medium text-emerald-600">Dashboard, Event Requests aur Sales Report me dikhegi.</span>
                                 </div>
                             )}
-
-                            <div className="grid grid-cols-1 gap-3">
-                                <button type="button" onClick={() => handleBill('quotation')} className="rounded-xl border border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Generate Quotation</button>
-                                {quotationGenerated && !billLocked && (
-                                    <button type="button" onClick={handleEditQuotation} className="rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-sm font-bold text-amber-700 active:scale-95 transition-transform">Edit Quotation Details</button>
-                                )}
-                                <button type="button" onClick={() => handleBill('generate')} className="rounded-xl bg-indigo-700 py-3.5 text-base font-bold text-white shadow-md active:scale-95 transition-transform">Generate Bill</button>
-                            </div>
-                            <div className="grid grid-cols-2 gap-3">
-                                <button type="button" onClick={() => handleBill('download')} className="rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform">Download Bill</button>
-                                <button type="button" onClick={() => handleBill('print')} className="rounded-xl border-2 border-purple-200 bg-white py-3 text-sm font-bold text-purple-700 active:scale-95 transition-transform">Print Bill</button>
-                            </div>
                         </div>
+                    )}
+
+                    {/* Offline Quotation list (seller's saved quotations from the DB) */}
+                    {/* Portal to <body>: the seller panel layout would otherwise push it off-center. */}
+                    {isOfflineBooking && quotationListOpen && createPortal(
+                        <div className="fixed inset-0 z-[9999] flex items-stretch justify-center bg-black/50 sm:items-center sm:p-4 md:left-72" data-lenis-prevent data-lenis-prevent-touch onClick={() => setQuotationListOpen(false)}>
+                            <div className="flex h-full w-full max-w-6xl flex-col overflow-hidden bg-white shadow-xl sm:h-[88vh] sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+                                <div className="flex items-center justify-between border-b px-4 py-3">
+                                    <h3 className="text-base font-bold text-slate-800">Offline Quotation <span className="text-xs font-semibold text-slate-500">({quotationList.length})</span></h3>
+                                    <button type="button" onClick={() => setQuotationListOpen(false)} className="h-8 w-8 rounded-full bg-slate-100 text-slate-600 font-bold">✕</button>
+                                </div>
+                                <div className="flex flex-col gap-2 border-b px-4 py-3 md:flex-row md:items-end">
+                                    <label className="flex-1 text-[11px] font-semibold text-slate-500">Search By Mob. No. ya Q No.
+                                        <input type="text" value={quotationFilter.q} onChange={(e) => setQuotationFilter(prev => ({ ...prev, q: e.target.value }))} placeholder="Mobile No. / Quotation No." className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 outline-none focus:border-purple-400" />
+                                    </label>
+                                    <div className="flex gap-2">
+                                        <label className="flex-1 text-[11px] font-semibold text-slate-500">From
+                                            <input type="date" value={quotationFilter.from} onChange={(e) => setQuotationFilter(prev => ({ ...prev, from: e.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2 text-sm text-slate-800 outline-none focus:border-purple-400" />
+                                        </label>
+                                        <label className="flex-1 text-[11px] font-semibold text-slate-500">To
+                                            <input type="date" value={quotationFilter.to} min={quotationFilter.from || undefined} onChange={(e) => setQuotationFilter(prev => ({ ...prev, to: e.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2 text-sm text-slate-800 outline-none focus:border-purple-400" />
+                                        </label>
+                                    </div>
+                                    <button type="button" onClick={handleQuotationData} className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white active:scale-95 transition-transform md:w-auto">Download Data</button>
+                                </div>
+                                <div className="flex-1 overflow-auto overscroll-contain">
+                                    {/* Mobile / app: one card per quotation */}
+                                    <div className="space-y-3 p-3 md:hidden">
+                                        {quotationLoading ? (
+                                            <p className="py-6 text-center text-sm text-slate-500">Loading…</p>
+                                        ) : quotationList.length === 0 ? (
+                                            <p className="py-6 text-center text-sm text-slate-500">No quotations found</p>
+                                        ) : quotationList.map((q) => (
+                                            <div key={q._id} className="rounded-xl border border-slate-200 p-3 shadow-sm">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <p className="break-words text-sm font-bold text-slate-800">{q.customerName || '-'}</p>
+                                                        <p className="text-xs text-slate-600">{q.mobile || '-'}</p>
+                                                    </div>
+                                                    <p className="shrink-0 text-sm font-black text-slate-800">₹{fmt2(q.amount)}</p>
+                                                </div>
+                                                {q.address && <p className="mt-1 break-words text-xs text-slate-500">{q.address}</p>}
+                                                <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                                                    <span className="font-semibold text-indigo-700 break-all">{q.quotationNo}</span>
+                                                    <span className="text-slate-500">{quoteDate(q.createdAt)} · {quoteTime(q.createdAt)}</span>
+                                                </div>
+                                                <div className="mt-3 grid grid-cols-3 gap-2">
+                                                    <button type="button" onClick={() => handleQuotationPdf(q)} className="rounded-lg bg-purple-600 px-2 py-2 text-xs font-bold text-white">Download PDF</button>
+                                                    <button type="button" onClick={() => handleQuotationPdf(q, true)} className="rounded-lg border border-purple-200 px-2 py-2 text-xs font-bold text-purple-700">Print</button>
+                                                    <button type="button" onClick={() => handleQuotationEdit(q)} className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-2 text-xs font-bold text-amber-700">Edit</button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {/* Web: table (Excel layout) */}
+                                    <table className="hidden w-full text-left text-sm md:table">
+                                        <thead className="sticky top-0 bg-sky-100 text-xs font-bold text-slate-700">
+                                            <tr>
+                                                {['Customer Name', 'Mobile No.', 'Address', 'Date', 'Time', 'Quotation No.', 'Amount', 'Download PDF', 'Print', 'Edit'].map(h => <th key={h} className="whitespace-nowrap border-b px-3 py-2">{h}</th>)}
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {quotationLoading ? (
+                                                <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">Loading…</td></tr>
+                                            ) : quotationList.length === 0 ? (
+                                                <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">No quotations found</td></tr>
+                                            ) : quotationList.map((q) => (
+                                                <tr key={q._id} className="border-b border-slate-100 align-top">
+                                                    <td className="px-3 py-2 font-semibold text-slate-800">{q.customerName || '-'}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2">{q.mobile || '-'}</td>
+                                                    <td className="max-w-[200px] break-words px-3 py-2">{q.address || '-'}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2">{quoteDate(q.createdAt)}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2">{quoteTime(q.createdAt)}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2 font-semibold text-indigo-700">{q.quotationNo}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2 font-bold">₹{fmt2(q.amount)}</td>
+                                                    <td className="px-3 py-2"><button type="button" onClick={() => handleQuotationPdf(q)} className="whitespace-nowrap rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-bold text-white">Download PDF</button></td>
+                                                    <td className="px-3 py-2"><button type="button" onClick={() => handleQuotationPdf(q, true)} className="rounded-lg border border-purple-200 px-3 py-1.5 text-xs font-bold text-purple-700">Print</button></td>
+                                                    <td className="px-3 py-2"><button type="button" onClick={() => handleQuotationEdit(q)} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700">Edit</button></td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>,
+                        document.body
                     )}
 
                     {/* Reservation Status Removed for Request Flow */}
