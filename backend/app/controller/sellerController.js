@@ -415,15 +415,16 @@ export const updateSellerProfile = async (req, res) => {
     }
 
     // physicalPaymentEnabled and Add-ons are strictly managed by Admin. 
-    // Seller can only update paymentQrCode if physicalPaymentEnabled is true.
-    if (uploadedPaymentQr && seller.physicalPaymentEnabled) {
+    // Seller can only update paymentQrCode if Physical Payment (Online or Offline) is ON.
+    const physicalPaymentOn = seller.physicalPaymentEnabled || seller.physicalPaymentOfflineEnabled;
+    if (uploadedPaymentQr && physicalPaymentOn) {
       // New QR image uploaded -> its saved link (from DB) is shown to customers.
       seller.paymentQrCode = uploadedPaymentQr;
-    } else if (req.body.paymentQrCode !== undefined && seller.physicalPaymentEnabled) {
+    } else if (req.body.paymentQrCode !== undefined && physicalPaymentOn) {
       seller.paymentQrCode = req.body.paymentQrCode;
     }
     // UPI ID for the "Pay with UPI App" button (empty = remove). Only when Physical Payment is ON.
-    if (req.body.paymentUpiId !== undefined && seller.physicalPaymentEnabled) {
+    if (req.body.paymentUpiId !== undefined && physicalPaymentOn) {
       const upiId = String(req.body.paymentUpiId || "").trim();
       if (upiId && !/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/.test(upiId)) {
         return handleResponse(res, 400, "Please enter a valid UPI ID (for example: shopname@okaxis).");
@@ -629,6 +630,24 @@ export const saveOfflineCustomer = async (req, res) => {
 // GET  /seller/offline-quotations?q=<mobile or quotation no>&from=YYYY-MM-DD&to=YYYY-MM-DD
 // GET  /seller/offline-quotations/:id   -> one quotation with PDF + draft (Download / Print / Edit)
 // POST /seller/offline-quotations {id?, quotationNo, customer, amount, pdfData, draft} -> save / update
+// Event type, booking date(s) and bill notes of a quotation, from what the seller filled (blank if not filled).
+const getQuotationListDetails = (draftText) => {
+  let draft = {};
+  try { draft = JSON.parse(draftText || "{}") || {}; } catch { /* not readable -> blank */ }
+  const checkout = draft.checkout || {};
+  const event = checkout.offlineEventDetailsOff ? {} : checkout.eventData || {};
+  const multiple = Array.isArray(event.multipleEvents) ? event.multipleEvents.filter(Boolean) : [];
+  const unique = (list) => [...new Set(list.map((v) => String(v || "").trim()).filter(Boolean))].join(", ");
+  const day = (v) => String(v || "").trim().slice(0, 10).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+  const types = unique(multiple.filter((item) => item.typeId).map((item) => item.typeName));
+  const eventType = types || String(event.eventType || "").trim();
+  return {
+    eventType: eventType === "Not selected" ? "" : eventType,
+    bookingDate: unique(multiple.map((item) => day(item.date))) || day(event.date),
+    notes: String(draft.bill?.remarks || "").trim(),
+  };
+};
+
 export const listOfflineQuotations = async (req, res) => {
   try {
     const OfflineQuotation = (await import("../models/offlineQuotation.js")).default;
@@ -649,10 +668,17 @@ export const listOfflineQuotations = async (req, res) => {
       if (isDay(req.query.to)) filter.createdAt.$lte = new Date(`${req.query.to}T23:59:59.999+05:30`);
     }
     const quotations = await OfflineQuotation.find(filter)
-      .select("quotationNo customerName mobile address amount createdAt updatedAt")
+      .select("quotationNo customerName mobile address amount eventType bookingDate notes billGenerated createdAt updatedAt")
       .sort({ createdAt: -1 })
       .limit(500)
       .lean();
+    // Quotations saved before these columns existed: read them from their saved details.
+    const older = quotations.filter((item) => item.eventType === undefined);
+    if (older.length > 0) {
+      const drafts = await OfflineQuotation.find({ _id: { $in: older.map((item) => item._id) } }).select("draft").lean();
+      const draftById = new Map(drafts.map((item) => [String(item._id), item.draft]));
+      older.forEach((item) => Object.assign(item, getQuotationListDetails(draftById.get(String(item._id)))));
+    }
     return handleResponse(res, 200, "Offline quotations", quotations);
   } catch (error) {
     return handleResponse(res, 500, error.message);
@@ -675,6 +701,25 @@ export const saveOfflineQuotation = async (req, res) => {
   try {
     const OfflineQuotation = (await import("../models/offlineQuotation.js")).default;
     const body = req.body || {};
+    // "Generate Bill" clicked for this quotation: only marked, nothing else changes.
+    if (body.billGenerated === true) {
+      if (!mongoose.Types.ObjectId.isValid(body.id)) return handleResponse(res, 404, "Quotation not found");
+      const billed = await OfflineQuotation.findOneAndUpdate(
+        { _id: body.id, seller: req.user.id },
+        { $set: {
+          billGenerated: true,
+          // Customer details as on the bill (they can change when the bill is edited).
+          ...(body.customer ? {
+            customerName: String(body.customer.name || "").trim(),
+            mobile: String(body.customer.mobile || "").replace(/\D/g, "").slice(0, 15),
+            address: String(body.customer.address || "").trim(),
+          } : {}),
+        } },
+        { new: true }
+      ).select("quotationNo billGenerated").lean();
+      if (!billed) return handleResponse(res, 404, "Quotation not found");
+      return handleResponse(res, 200, "Quotation updated", billed);
+    }
     const pdfData = String(body.pdfData || "");
     if (!pdfData) return handleResponse(res, 400, "Quotation PDF is missing");
     const values = {
@@ -685,13 +730,14 @@ export const saveOfflineQuotation = async (req, res) => {
       pdfData,
       draft: typeof body.draft === "string" ? body.draft : JSON.stringify(body.draft || {}),
     };
+    Object.assign(values, getQuotationListDetails(values.draft));
     // Edit of an existing quotation -> same quotation number, updated details.
     if (body.id && mongoose.Types.ObjectId.isValid(body.id)) {
       const updated = await OfflineQuotation.findOneAndUpdate(
         { _id: body.id, seller: req.user.id },
         { $set: values },
         { new: true }
-      ).select("quotationNo customerName mobile address amount createdAt updatedAt").lean();
+      ).select("quotationNo customerName mobile address amount eventType bookingDate notes createdAt updatedAt").lean();
       if (updated) return handleResponse(res, 200, "Quotation updated", updated);
     }
     const quotationNo = String(body.quotationNo || "").trim() || `QUO-${Date.now()}`;

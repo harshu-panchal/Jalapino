@@ -425,6 +425,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         if (!offlineEditState) {
             sessionStorage.removeItem('jalapino_offline_quotation_bill');
             sessionStorage.removeItem('jalapino_offline_quotation_ref'); // new booking -> new quotation number
+            sessionStorage.removeItem('jalapino_offline_booking_edit'); // new booking -> never updates an old one
         }
     }, []);
     const offlineEditView = offlineEditState?.offlineEditView || null;

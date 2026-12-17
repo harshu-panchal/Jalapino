@@ -1332,7 +1332,7 @@ export const reassignSeller = async (req, res) => {
 export const getSellerBookedSlots = async (req, res) => {
     try {
         const { sellerId } = req.params;
-        const { date, uniqueCode } = req.query;
+        const { date, uniqueCode, editBookingId } = req.query;
 
         if (!sellerId || !date) {
             return handleResponse(res, 400, "Seller ID and date are required");
@@ -1349,9 +1349,11 @@ export const getSellerBookedSlots = async (req, res) => {
             "services.seller": sellerId,
             eventDate: { $gte: startOfDay, $lte: endOfDay },
             overallStatus: { $nin: ['CANCELLED', 'REJECTED'] }
-        }).select('eventTime multipleEvents selectedProducts selectedShop amountPaid paymentStatus paymentMode overallStatus'), Seller.findById(sellerId).select('shopsAtLocation').lean()]);
+        }).select('eventTime multipleEvents selectedProducts selectedShop amountPaid paymentStatus paymentMode overallStatus bookingSource'), Seller.findById(sellerId).select('shopsAtLocation').lean()]);
         // Only paid bookings hold a slot (unpaid requests don't lock the calendar).
-        const paidBookings = bookings.filter(isEventBookingCalendarLocked);
+        // Offline booking being edited by the seller: its own slot is not shown as booked.
+        const paidBookings = bookings.filter(b => isEventBookingCalendarLocked(b)
+            && !(editBookingId && b.bookingSource === 'OFFLINE' && String(b._id) === String(editBookingId)));
 
         const sellerShops = Array.isArray(sellerConfig?.shopsAtLocation) ? sellerConfig.shopsAtLocation : [];
         const resolveBookingShop = (booking) => {
@@ -1627,13 +1629,198 @@ export const createOfflineRazorpayOrder = async (req, res) => {
     }
 };
 
-// POST /seller/offline-bookings
+// A cancelled / completed offline booking can't be edited or cancelled again.
+const getOfflineBookingLockReason = (booking) => {
+    if (booking.overallStatus === 'CANCELLED') return 'This booking is already cancelled.';
+    if (booking.overallStatus === 'COMPLETED') return 'This booking is already completed.';
+    return '';
+};
+
+// POST /seller/offline-bookings/:id/cancel { reason } - invoice "Cancel" (no automatic refund).
+export const cancelOfflineEventBooking = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const reason = String(req.body?.reason || '').trim().slice(0, 500);
+        if (!reason) return handleResponse(res, 400, 'Please write the cancellation reason');
+        const booking = mongoose.Types.ObjectId.isValid(req.params.id)
+            ? await EventBooking.findOne({ _id: req.params.id, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
+            : null;
+        if (!booking) return handleResponse(res, 404, 'Booking not found');
+        const locked = getOfflineBookingLockReason(booking);
+        if (locked) return handleResponse(res, 400, locked);
+        booking.overallStatus = 'CANCELLED';
+        booking.services.forEach(s => {
+            s.status = 'REJECTED';
+            s.sellerNotes = reason;
+        });
+        booking.offlineBill = { ...(booking.offlineBill || {}), cancelReason: reason, cancelledAt: new Date() };
+        booking.markModified('offlineBill');
+        await booking.save();
+        return handleResponse(res, 200, 'Booking cancelled', { _id: booking._id, bookingId: booking.bookingId, overallStatus: booking.overallStatus, cancelReason: reason });
+    } catch (error) {
+        console.error('Offline booking cancel error:', error);
+        return handleResponse(res, 500, error.message);
+    }
+};
+
+// PUT /seller/offline-bookings/:id/quantities { quantities: [{ lineId, quantity }], confirmReturn }
+// Event Reservations popup "Edit" (offline booking only): only the product quantities change.
+// Booking date, time and rates stay as they are; the bill total is calculated again (also after full payment).
+// New total less than received: the extra is returned to the customer by the seller (cash / Physical Payment part), after confirm.
+export const updateOfflineBookingQuantities = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const booking = mongoose.Types.ObjectId.isValid(req.params.id)
+            ? await EventBooking.findOne({ _id: req.params.id, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
+            : null;
+        if (!booking || !booking.offlineBill) return handleResponse(res, 404, 'Booking not found');
+        const locked = getOfflineBookingLockReason(booking);
+        if (locked) return handleResponse(res, 400, locked);
+        let paid = offRound2(booking.amountPaid);
+        if (hasActivePaymentHold(booking)) return handleResponse(res, 400, 'The customer is completing the payment right now. Please try again in a few minutes.');
+
+        const wanted = new Map((Array.isArray(req.body?.quantities) ? req.body.quantities : []).map(q => [String(q?.lineId), Number(q?.quantity)]));
+        const oldLines = booking.toObject().selectedProducts || [];
+        const lineTotal = (l) => ((Number(l.price) || 0) * (Number(l.quantity) || 1))
+            + (l.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0) + (Number(l.gstAmount) || 0);
+        const newLines = [];
+        let increased = false;
+        for (const line of oldLines) {
+            const oldQty = Number(line.quantity) || 1;
+            const quantity = wanted.has(String(line._id)) ? wanted.get(String(line._id)) : oldQty;
+            if (quantity !== oldQty) {
+                const min = Math.max(1, Number(line.selectedVariant?.minimum) || 0);
+                const max = Number(line.selectedVariant?.maximum) || 0;
+                if (!Number.isInteger(quantity) || quantity < 1) return handleResponse(res, 400, `Quantity of ${line.productName || 'product'} is invalid.`);
+                if (quantity < oldQty && quantity < min) return handleResponse(res, 400, `Minimum quantity of ${line.productName || 'product'} is ${min}.`);
+                if (quantity > oldQty && max > 0 && quantity > max) return handleResponse(res, 400, `Maximum quantity of ${line.productName || 'product'} is ${max}.`);
+                if (quantity > oldQty) increased = true;
+            }
+            const next = { ...line, quantity };
+            if (line.gstType === 'exclusive') {
+                const addOns = (line.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0);
+                next.gstAmount = Math.round((((Number(line.price) || 0) * quantity) + addOns) * (Number(line.gstPercentage) || 0)) / 100;
+            }
+            newLines.push(next);
+        }
+        if (newLines.every((l, i) => l.quantity === (Number(oldLines[i].quantity) || 1))) return handleResponse(res, 400, 'No quantity is changed.');
+
+        // More quantity: same capacity rules as a new booking (this booking itself is not counted).
+        if (increased && booking.eventDate) {
+            const seller = await Seller.findById(sellerId);
+            const withCode = (l) => ({ ...l, uniqueCode: String(l.uniqueCode || l.selectedVariant?.uniqueCode || '').trim(), shopNo: String(l.shopNo || l.selectedVariant?.shopNo || '').trim() });
+            const capacityArgs = {
+                seller,
+                sellerId,
+                eventDateStr: new Date(booking.eventDate).toISOString().split('T')[0],
+                requestedTime: String(booking.eventTime || '').trim(),
+                selectedShop: booking.toObject().selectedShop || null,
+                requestedGuests: Number(booking.guestCount) || 1,
+                excludeBookingId: booking._id,
+            };
+            const conflict = await findEventCapacityConflict({ ...capacityArgs, selectedProductLines: newLines.map(withCode) });
+            // Blocked only when the new quantity is the reason (not for something that was already so).
+            if (conflict.error && (await findEventCapacityConflict({ ...capacityArgs, selectedProductLines: oldLines.map(withCode) })).error !== conflict.error) {
+                return handleResponse(res, 400, conflict.error);
+            }
+        }
+
+        // Bill again with the same charges, discount, TCS and round off (same formula as createOfflineEventBooking).
+        const bill = booking.toObject().offlineBill;
+        const itemTotal = offRound2(Number(bill.itemTotal) - oldLines.reduce((s, l) => s + lineTotal(l), 0) + newLines.reduce((s, l) => s + lineTotal(l), 0));
+        const subTotal = offRound2(itemTotal + (Number(bill.chargesTotal) || 0));
+        const discountAmount = Math.min(subTotal, offRound2(bill.discount?.type === 'amount'
+            ? offPositive(bill.discount?.value)
+            : (subTotal * Math.min(100, offPositive(bill.discount?.value))) / 100));
+        const afterDiscount = offRound2(subTotal - discountAmount);
+        const tcsAmount = offRound2((afterDiscount * (Number(bill.tcs?.percent) || 0)) / 100);
+        const grandTotal = Math.max(0, offRound2(afterDiscount + tcsAmount + (Number(bill.roundOff) || 0)));
+        const returnAmount = offRound2(Math.max(0, paid - grandTotal));
+        const received = {};
+        if (returnAmount > 0) {
+            const withSeller = offRound2(booking.codAmountCollected); // cash + Physical Payment; the Razorpay part can't go down
+            if (returnAmount > withSeller) {
+                return handleResponse(res, 400, `₹${offRound2(paid - withSeller)} is already paid with Razorpay, so the total can not be less than that (new total ₹${grandTotal}).`);
+            }
+            if (req.body?.confirmReturn !== true) {
+                return handleResponse(res, 409, `New total is ₹${grandTotal} and ₹${paid} is already received. Return ₹${returnAmount} to the customer?`, { returnAmount });
+            }
+            const upi = Math.min(withSeller, offRound2(bill.upi));
+            const cash = offRound2(withSeller - upi);
+            const lessCash = Math.min(cash, returnAmount);
+            paid = grandTotal;
+            booking.amountPaid = paid;
+            booking.codAmountCollected = offRound2(withSeller - returnAmount);
+            Object.assign(received, { received: paid, cash: offRound2(cash - lessCash), upi: offRound2(upi - (returnAmount - lessCash)), returned: offRound2((Number(bill.returned) || 0) + returnAmount) });
+        }
+
+        newLines.forEach((l, i) => {
+            booking.selectedProducts[i].quantity = l.quantity;
+            booking.selectedProducts[i].gstAmount = l.gstAmount;
+        });
+        booking.markModified('selectedProducts');
+        const advancePercentage = Number(booking.advancePaymentPercentage) || 0;
+        booking.totalAmount = grandTotal;
+        booking.advancePaymentAmount = advancePercentage > 0 ? Math.round((grandTotal * advancePercentage) / 100) : 0;
+        booking.paymentStatus = paid >= grandTotal ? 'PAID' : (paid > 0 ? 'ADVANCE_PAID' : 'PENDING');
+        if (booking.paymentStatus === 'PAID' && paid > 0 && !(Number(booking.codAmountCollected) > 0)) booking.paymentMode = 'ONLINE';
+        else if (booking.paymentMode === 'ONLINE') booking.paymentMode = 'COD'; // balance is collected by the seller
+        booking.offlineBill = {
+            ...bill, ...received, itemTotal, subTotal, grandTotal,
+            discount: { ...(bill.discount || {}), amount: discountAmount },
+            tcs: { ...(bill.tcs || {}), amount: tcsAmount },
+            balance: offRound2(grandTotal - paid),
+            quantityEditedAt: new Date(),
+        };
+        booking.markModified('offlineBill');
+        await booking.save();
+        return handleResponse(res, 200, 'Quantity updated', {
+            _id: booking._id,
+            selectedProducts: booking.toObject().selectedProducts,
+            amount: grandTotal,
+            totalAmount: grandTotal,
+            advancePaymentAmount: booking.advancePaymentAmount,
+            paymentStatus: booking.paymentStatus,
+            paymentMode: booking.paymentMode,
+            amountPaid: offRound2(booking.amountPaid),
+            codAmountCollected: offRound2(booking.codAmountCollected),
+        });
+    } catch (error) {
+        console.error('Offline booking quantity update error:', error);
+        return handleResponse(res, 500, 'Failed to update the quantity');
+    }
+};
+
+// POST /seller/offline-bookings (editBookingId = update that booking)
 export const createOfflineEventBooking = async (req, res) => {
     try {
         const sellerId = req.user.id || req.user._id;
-        const { offlineCustomer = {}, eventData = {}, selectedCategories = [], selectedProducts = [], selectedShop = null, bill = {}, payment = {} } = req.body || {};
+        const { offlineCustomer = {}, eventData = {}, selectedCategories = [], selectedProducts = [], selectedShop = null, bill = {}, payment = {}, editBookingId = null, eventDetailsOff = false } = req.body || {};
 
-        const seller = await Seller.findById(sellerId).select('bookingMode acceptsRazorpay razorpayOfflineEnabled udharPaymentEnabled mixPaymentEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
+        // Invoice "Edit": the same offline booking is updated (same booking / invoice number).
+        let editing = null;
+        if (editBookingId) {
+            editing = mongoose.Types.ObjectId.isValid(editBookingId)
+                ? await EventBooking.findOne({ _id: editBookingId, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
+                : null;
+            if (!editing) return handleResponse(res, 404, 'Booking not found');
+            const locked = getOfflineBookingLockReason(editing);
+            if (locked) return handleResponse(res, 400, locked);
+            // The bill can be edited only until the full payment is received.
+            if (Number(editing.totalAmount) > 0 && offRound2(editing.amountPaid) >= offRound2(editing.totalAmount)) {
+                return handleResponse(res, 400, 'Full payment is received for this booking, so the bill can not be edited.');
+            }
+            // Quantity changed in Event Reservations must not be overwritten by an old bill page.
+            if (editing.offlineBill?.quantityEditedAt) {
+                return handleResponse(res, 400, 'Product quantity of this booking was changed in Event Reservations, so it can not be edited here. Please edit it there.');
+            }
+            // Balance collected later (Reservations / customer app) must not be overwritten by an old bill.
+            if (Math.abs(offRound2(editing.amountPaid) - offRound2(editing.offlineBill?.received)) > 0.01) {
+                return handleResponse(res, 400, 'More payment was received for this booking after the bill was made, so it can not be edited here.');
+            }
+        }
+
+        const seller = await Seller.findById(sellerId).select('bookingMode acceptsRazorpay razorpayOfflineEnabled udharPaymentEnabled mixPaymentEnabled physicalPaymentOfflineEnabled advanceBookingEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
         if (!seller) return handleResponse(res, 404, 'Seller not found');
         if (seller.bookingMode === 'online') return handleResponse(res, 400, 'Offline booking is not available for this seller.');
 
@@ -1717,18 +1904,59 @@ export const createOfflineEventBooking = async (req, res) => {
         }
 
         // 4. Payment split: Udhar only if admin ON; Mix only if admin ON; online part only via verified Razorpay.
-        const received = seller.udharPaymentEnabled && payment.udhar
-            ? Math.min(grandTotal, offRound2(offPositive(payment.received)))
-            : grandTotal;
-        const mode = payment.mode === 'Online' ? 'Online' : 'Cash';
+        // Already received (Edit): kept as it was paid; only the extra amount is added with the chosen mode.
+        const paidBefore = {
+            cash: editing ? offRound2(editing.offlineBill?.cash) : 0,
+            upi: editing ? offRound2(editing.offlineBill?.upi) : 0,
+            online: editing ? offRound2((editing.razorpayPayments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0)) : 0,
+        };
+        const receivedBefore = offRound2(paidBefore.cash + paidBefore.upi + paidBefore.online);
+        const advancePercentage = Number(seller.advancePaymentPercentage || 0);
+        let received = grandTotal;
+        if (payment.advance) {
+            // Advance token only (seller's advance setting, same % as online booking).
+            if (!seller.advanceBookingEnabled || !(advancePercentage > 0)) return handleResponse(res, 400, 'Advance payment is not enabled for this seller.');
+            received = Math.min(grandTotal, Math.round((grandTotal * advancePercentage) / 100));
+            if (Math.abs(received - offRound2(payment.received)) > 0.01) return handleResponse(res, 400, `Advance amount is now ₹${received}. Please refresh the page and try again.`);
+        } else if (editing && payment.keep) {
+            received = Math.min(grandTotal, receivedBefore); // no new payment with this edit
+        } else if (seller.udharPaymentEnabled && payment.udhar) {
+            received = Math.min(grandTotal, offRound2(offPositive(payment.received)));
+        }
+        // Advance is compulsory (seller's advance ON), as in online booking. Not when Booking Mode is OFF (no advance there).
+        // Edit: an advance already taken stays enough, also when the new total is higher.
+        if (seller.advanceBookingEnabled && advancePercentage > 0 && !eventDetailsOff) {
+            const advanceAmount = Math.min(grandTotal, Math.round((grandTotal * advancePercentage) / 100));
+            const minimum = receivedBefore > 0 ? Math.min(advanceAmount, receivedBefore) : advanceAmount;
+            if (received < minimum) return handleResponse(res, 400, `Advance ₹${minimum} (${advancePercentage}%) is required to confirm this booking.`);
+        }
+        const mode = ['Online', 'UPI'].includes(payment.mode) ? payment.mode : 'Cash';
         const isMix = Boolean(seller.mixPaymentEnabled && payment.mix);
-        const cash = isMix ? Math.min(received, offRound2(offPositive(payment.cash))) : (mode === 'Cash' ? received : 0);
-        const online = offRound2(received - cash);
+        // Edit: money already paid with Razorpay stays counted; only the extra online part is collected again.
+        const onlineBefore = paidBefore.online;
+        if (received < onlineBefore) return handleResponse(res, 400, `₹${onlineBefore} is already paid with Razorpay, so the received amount can not be less than that.`);
+        const extra = offRound2(received - receivedBefore);
+        let { cash, upi } = paidBefore;
+        let onlineDue = 0;
+        if (extra >= 0) {
+            const extraCash = isMix ? Math.min(extra, offRound2(offPositive(payment.cash))) : (mode === 'Cash' ? extra : 0);
+            const extraUpi = !isMix && mode === 'UPI' ? extra : 0;
+            if (extraUpi > 0 && !seller.physicalPaymentOfflineEnabled) return handleResponse(res, 400, 'Physical Payment (Offline) is not enabled for this seller.');
+            cash = offRound2(cash + extraCash);
+            upi = offRound2(upi + extraUpi);
+            onlineDue = offRound2(extra - extraCash - extraUpi);
+        } else {
+            // Received amount corrected to less than before: cash first, then UPI (Razorpay part can't go down).
+            const lessCash = Math.min(cash, -extra);
+            cash = offRound2(cash - lessCash);
+            upi = offRound2(upi - (-extra - lessCash));
+        }
+        const online = offRound2(onlineBefore + onlineDue);
         let razorpayRecord = null;
-        if (online > 0) {
+        if (onlineDue > 0) {
             if ((seller.razorpayOfflineEnabled ?? seller.acceptsRazorpay) === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
             const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment.razorpay || {};
-            if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return handleResponse(res, 400, `Please collect the online amount ₹${online} with Razorpay first.`);
+            if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return handleResponse(res, 400, `Please collect the online amount ₹${onlineDue} with Razorpay first.`);
             const expectedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex');
             if (expectedSignature !== razorpay_signature) return handleResponse(res, 400, 'Invalid Razorpay signature');
             if (await EventBooking.exists({ 'razorpayPayments.paymentId': razorpay_payment_id })) return handleResponse(res, 409, 'This Razorpay payment is already used for another booking.');
@@ -1737,7 +1965,7 @@ export const createOfflineEventBooking = async (req, res) => {
             if (String(rzpOrder?.notes?.offlineSellerId || '') !== String(sellerId) || rzpPayment?.order_id !== razorpay_order_id) return handleResponse(res, 400, 'This payment does not belong to this seller');
             if (rzpPayment.status !== 'captured') return handleResponse(res, 400, 'Razorpay payment is not completed yet');
             const paid = offRound2(Number(rzpPayment.amount) / 100);
-            if (Math.abs(paid - online) > 0.01) return handleResponse(res, 400, `Razorpay paid ₹${paid} but the online amount is ₹${online}`);
+            if (Math.abs(paid - onlineDue) > 0.01) return handleResponse(res, 400, `Razorpay paid ₹${paid} but the online amount is ₹${onlineDue}`);
             razorpayRecord = { paymentId: razorpay_payment_id, orderId: razorpay_order_id, amount: paid, paidAt: new Date() };
         }
 
@@ -1753,12 +1981,9 @@ export const createOfflineEventBooking = async (req, res) => {
 
         // 6. Save (CONFIRMED: the seller made it, no approval needed).
         const primaryDate = eventData.date || eventData.multipleEvents?.[0]?.date;
-        const advancePercentage = Number(seller.advancePaymentPercentage || 0);
         const eventType = String(eventData.eventType || '').trim();
         const paymentStatus = received >= grandTotal ? 'PAID' : (received > 0 ? 'ADVANCE_PAID' : 'PENDING');
-        const bookingId = `EVT-${Date.now()}`;
-        const booking = await EventBooking.create({
-            bookingId,
+        const values = {
             customer: customer._id,
             bookingSource: 'OFFLINE',
             eventType: eventType && eventType !== 'Not selected' ? eventType : 'Offline Booking',
@@ -1794,10 +2019,10 @@ export const createOfflineEventBooking = async (req, res) => {
             }],
             totalAmount: grandTotal,
             amountPaid: received,
-            codAmountCollected: cash,
-            razorpayPayments: razorpayRecord ? [razorpayRecord] : [],
+            codAmountCollected: offRound2(cash + upi), // with the seller (cash + seller's own UPI / QR)
+            razorpayPayments: [...(editing ? editing.toObject().razorpayPayments || [] : []), ...(razorpayRecord ? [razorpayRecord] : [])],
             paymentStatus,
-            paymentMode: online > 0 && cash === 0 && received >= grandTotal ? 'ONLINE' : 'COD',
+            paymentMode: online > 0 && cash === 0 && upi === 0 && received >= grandTotal ? 'ONLINE' : (upi > 0 && cash === 0 && online === 0 ? 'PHYSICAL' : 'COD'),
             overallStatus: 'CONFIRMED',
             ...(received > 0 ? { refundBaseEventDate: new Date(primaryDate || Date.now()), refundBaseEventTime: eventData.time || '' } : {}),
             offlineBill: {
@@ -1807,11 +2032,19 @@ export const createOfflineEventBooking = async (req, res) => {
                 tcs: { percent: tcsPercent, amount: tcsAmount },
                 roundOff: roundOffAmount,
                 remarks: String(bill.remarks || '').trim(),
-                grandTotal, received, cash, online,
+                grandTotal, received, cash, upi, online,
                 balance: offRound2(grandTotal - received),
                 payMode: isMix ? 'Mix' : mode,
             },
-        });
+        };
+        if (editing) {
+            editing.set(values);
+            editing.markModified('eventInfo');
+            editing.markModified('offlineBill');
+            await editing.save();
+            return handleResponse(res, 200, 'Offline booking updated', editing);
+        }
+        const booking = await EventBooking.create({ ...values, bookingId: `EVT-${Date.now()}` });
         return handleResponse(res, 201, 'Offline booking saved', booking);
     } catch (error) {
         console.error('Offline booking save error:', error);

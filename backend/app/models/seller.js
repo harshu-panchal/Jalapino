@@ -524,6 +524,12 @@ const sellerSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    // Physical Payment (seller's QR / UPI ID) in the seller panel Offline Booking (admin toggle).
+    // physicalPaymentEnabled = user app (online).
+    physicalPaymentOfflineEnabled: {
+      type: Boolean,
+      default: false
+    },
     paymentQrCode: {
       type: String,
       default: ""

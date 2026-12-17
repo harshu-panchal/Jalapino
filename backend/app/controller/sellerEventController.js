@@ -154,6 +154,9 @@ export const getEventReservations = async (req, res) => {
                 if (sellerService.status === 'REJECTED') mappedStatus = 'rejected';
                 if (sellerService.status === 'COMPLETED') mappedStatus = 'completed';
             }
+            // Offline booking cancelled by the seller from the invoice (reason shown with it).
+            const offlineCancelReason = booking.bookingSource === 'OFFLINE' && booking.overallStatus === 'CANCELLED' ? (booking.offlineBill?.cancelReason || '') : '';
+            if (offlineCancelReason) mappedStatus = 'cancelled';
 
             // Convert preferences array to object for the frontend modal
             const customerPreferences = {};
@@ -204,7 +207,7 @@ export const getEventReservations = async (req, res) => {
                 codAmountCollected: Number(booking.codAmountCollected) || 0,
                 overallStatus: booking.overallStatus || 'PENDING',
                 // Why the booking was closed automatically (another customer paid for the slot).
-                closedReason: ['Slot booked by another customer (payment done).', 'Payment not done within the booking buffer time. Please book again.'].includes(sellerService?.sellerNotes) ? sellerService.sellerNotes : '',
+                closedReason: ['Slot booked by another customer (payment done).', 'Payment not done within the booking buffer time. Please book again.'].includes(sellerService?.sellerNotes) ? sellerService.sellerNotes : (offlineCancelReason ? `Cancelled: ${offlineCancelReason}` : ''),
                 multipleEvents: booking.multipleEvents || [],
                 customerPreferences: customerPreferences,
                 sellerRating: booking.sellerRating || sellerService?.rating || 0,
@@ -309,7 +312,10 @@ export const updateReservationStatus = async (req, res) => {
                         const globalSettings = await Setting.findOne({}).lean();
                         const advancePercent = globalSettings?.bookingControl?.advanceBookingLimitPercent ?? 20;
                         const advancePaid = Math.round((Number(booking.totalAmount || 0) * advancePercent) / 100);
-                        const remainingAmount = Math.max(0, Number(booking.totalAmount || 0) - advancePaid);
+                        // Offline booking: the real unpaid balance (Udhar). Online: as before.
+                        const remainingAmount = booking.bookingSource === 'OFFLINE'
+                            ? Math.round(Math.max(0, Number(booking.totalAmount || 0) - Number(booking.amountPaid || 0)) * 100) / 100
+                            : Math.max(0, Number(booking.totalAmount || 0) - advancePaid);
 
                         if (remainingAmount > 0) {
                             const { emitCustomerNotification } = await import('../modules/notifications/notification.service.js');

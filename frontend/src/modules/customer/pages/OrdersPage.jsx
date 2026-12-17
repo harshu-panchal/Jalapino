@@ -462,7 +462,8 @@ const OrdersPage = () => {
             const lines = (booking.selectedProducts || []).map((p) => {
                 const qty = Number(p.quantity || 1);
                 const rate = Number(p.price || p.unitPrice || 0);
-                const amount = r2(Number(p.lineTotal || (rate * qty)) + (Number(p.gstAmount) || 0)); // + GST when 'exclusive'
+                const addOns = (p.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0);
+                const amount = r2((rate * qty) + addOns + (Number(p.gstAmount) || 0)); // + GST when 'exclusive'
                 const gst = Number(p.gstPercentage) || 0;
                 const taxable = p.gstType === 'exclusive' ? r2(amount - (Number(p.gstAmount) || 0)) : r2(amount / (1 + gst / 100));
                 const name = `${p.productId?.name || p.productName || 'Product'}${p.selectedVariant?.name ? ` (${p.selectedVariant.name})` : ''}`;
@@ -471,7 +472,7 @@ const OrdersPage = () => {
                 const refundRows = formatRefundRules(p.cancellationRules);
                 const policy = String(p.cancellationPolicy || '').trim();
                 if (refundRows.length > 0 || policy) notes.push([`Cancellation & Refund: ${[refundRows.join(' | '), policy].filter(Boolean).join(' - ')}`, [159, 18, 57]]);
-                return { name, notes, qty: `${qty} PCS`, qtyNum: qty, rate: r2(taxable / qty), tax: r2(amount - taxable), gst, amount, taxable };
+                return { name, notes, qty: `${qty} PCS`, qtyNum: qty, rate: ob ? r2(rate) : r2(p.gstType === 'exclusive' ? rate : rate / (1 + gst / 100)), tax: r2(amount - taxable), gst, amount, taxable };
             });
             (Array.isArray(ob?.charges) ? ob.charges : []).filter(c => Number(c.amount) > 0).forEach(c => lines.push({
                 name: String(c.name || '').trim() || 'Additional Charge', notes: [], qty: '1', qtyNum: 1,
@@ -1386,7 +1387,7 @@ const OrdersPage = () => {
                                                     <span className="font-semibold">
                                                         {product.productId?.name || product.productName || 'Product'}{product.selectedVariant?.name ? ` (${product.selectedVariant.name})` : ''} × {product.quantity}
                                                     </span>
-                                                    <span className="font-bold text-purple-700">₹{(Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))) + (Number(product.gstAmount) || 0)).toLocaleString('en-IN')}</span>
+                                                    <span className="font-bold text-purple-700">₹{(((product.price || product.unitPrice || 0) * (product.quantity || 1) + (product.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0)) + (Number(product.gstAmount) || 0)).toLocaleString('en-IN')}</span>
                                                 </div>
                                                 <div className="pl-2 text-[10px] font-semibold text-slate-500">({product.quantity || 1} × ₹{Number(product.price || product.unitPrice || 0).toLocaleString('en-IN')})</div>
                                                 {Number(product.gstPercentage) > 0 && (
@@ -1412,7 +1413,7 @@ const OrdersPage = () => {
                                                     // Same slabs as formatRefundRules; amount = this product's share of the amount paid.
                                                     const sortedRules = [...(product.cancellationRules || [])].sort((a, b) => b.hoursBefore - a.hoursBefore);
                                                     const bookingTotal = Number(booking.totalAmount) || 0;
-                                                    const productTotal = (Number(product.lineTotal || ((product.price || product.unitPrice || 0) * (product.quantity || 1))) || 0) + (Number(product.gstAmount) || 0);
+                                                    const productTotal = (((product.price || product.unitPrice || 0) * (product.quantity || 1) + (product.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0)) || 0) + (Number(product.gstAmount) || 0);
                                                     const productPaid = bookingTotal > 0 ? previewEventRefund(booking).paid * (productTotal / bookingTotal) : 0;
                                                     const refundRows = sortedRules.map((r, i) => ({
                                                         label: i === 0 ? `${r.hoursBefore}+ hrs before event` : `${r.hoursBefore}–${sortedRules[i - 1].hoursBefore} hrs before event`,

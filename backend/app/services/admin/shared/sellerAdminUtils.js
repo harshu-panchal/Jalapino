@@ -174,6 +174,7 @@ export function formatSellerApplication(seller) {
     addonCateringEnabled: seller.addonCateringEnabled || false,
     addonCateringPrice: seller.addonCateringPrice || 0,
     physicalPaymentEnabled: seller.physicalPaymentEnabled || false,
+    physicalPaymentOfflineEnabled: seller.physicalPaymentOfflineEnabled || false,
     paymentQrCode: seller.paymentQrCode || "",
     reviewCategoriesEnabled: seller.reviewCategoriesEnabled || [],
     functionLocationEnabled: seller.functionLocationEnabled ?? false,

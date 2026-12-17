@@ -50,5 +50,11 @@ export const sellerEventApi = {
     rejectPhysicalPayment: async (id) => {
         const response = await axiosInstance.put(`/seller/events/reservations/${id}/physical-not-received`);
         return response.data;
+    },
+
+    // Offline booking only: change product quantities (date, time and rates stay the same).
+    updateOfflineQuantities: async (id, quantities, confirmReturn = false) => {
+        const response = await axiosInstance.put(`/seller/offline-bookings/${id}/quantities`, { quantities, confirmReturn });
+        return response.data;
     }
 };

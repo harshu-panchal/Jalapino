@@ -327,6 +327,7 @@ export const updateSellerDetails = async (req, res) => {
     if (showAdvancedDateTimeSlot !== undefined) updateData.showAdvancedDateTimeSlot = showAdvancedDateTimeSlot;
     if (showMultipleDateTime !== undefined) updateData.showMultipleDateTime = showMultipleDateTime;
     if (physicalPaymentEnabled !== undefined) updateData.physicalPaymentEnabled = physicalPaymentEnabled;
+    if (typeof req.body.physicalPaymentOfflineEnabled === 'boolean') updateData.physicalPaymentOfflineEnabled = req.body.physicalPaymentOfflineEnabled;
     if (paymentQrCode !== undefined) updateData.paymentQrCode = paymentQrCode;
     if (ticketSystemEnabled !== undefined) updateData.ticketSystemEnabled = ticketSystemEnabled;
     if (venueVisitsEnabled !== undefined) updateData.venueVisitsEnabled = venueVisitsEnabled;

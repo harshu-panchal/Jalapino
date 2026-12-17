@@ -493,7 +493,7 @@ const SellerProfile = () => {
       });
       if (paymentQrFile) payload.append("paymentQrCodeFile", paymentQrFile);
       // UPI ID always sent (empty clears it) when admin enabled Physical Payment.
-      if (profile?.physicalPaymentEnabled) payload.set("paymentUpiId", String(formData.paymentUpiId || "").trim());
+      if (profile?.physicalPaymentEnabled || profile?.physicalPaymentOfflineEnabled) payload.set("paymentUpiId", String(formData.paymentUpiId || "").trim());
       else payload.delete("paymentUpiId");
 
       await sellerApi.updateProfile(payload);
@@ -1093,7 +1093,7 @@ const SellerProfile = () => {
               </div>
 
               {/* Physical Payment Settings: Only shown in profile IF Admin has enabled it for this seller */}
-              {Boolean(profile?.physicalPaymentEnabled) && (
+              {Boolean(profile?.physicalPaymentEnabled || profile?.physicalPaymentOfflineEnabled) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8 border-t border-slate-100 pt-6">
                   <div className="space-y-3">
                     <div className="flex items-center gap-2">

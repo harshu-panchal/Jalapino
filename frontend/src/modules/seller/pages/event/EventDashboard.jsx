@@ -14,9 +14,11 @@ import SellerModuleInfoCard from '../../components/SellerModuleInfoCard';
 import { generalBookingApi } from '../../../customer/services/generalBookingApi';
 import { toast } from 'sonner';
 import { useAuth } from '@core/context/AuthContext';
+import OfflineQuotationList from '../../../customer/pages/events/OfflineQuotationList';
 
 const EventDashboard = () => {
     const navigate = useNavigate();
+    const [quotationListOpen, setQuotationListOpen] = useState(false);
     const { user } = useAuth();
     const [stats, setStats] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -99,14 +101,25 @@ const EventDashboard = () => {
                     <h1 className="text-2xl font-bold text-slate-800">Event Dashboard</h1>
                     {/* Mobile only: opens Offline Booking (web uses the sidebar menu) */}
                     {['offline', 'both'].includes(user?.bookingMode) && (
+                    <div className="md:hidden shrink-0 flex flex-col gap-2">
                     <button
                         type="button"
                         onClick={() => navigate('/seller/offline-booking')}
-                        className="md:hidden shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-95 transition-transform"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white shadow-sm active:scale-95 transition-transform"
                     >
                         <HiOutlineClipboardDocumentList className="h-4 w-4" />
                         Offline Booking
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => setQuotationListOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-700 shadow-sm active:scale-95 transition-transform"
+                    >
+                        <HiOutlineClipboardDocumentList className="h-4 w-4" />
+                        Offline Quotation
+                    </button>
+                    <OfflineQuotationList open={quotationListOpen} onClose={() => setQuotationListOpen(false)} />
+                    </div>
                     )}
                 </div>
                 <p className="text-sm text-slate-500 mt-1">Overview of your event management business.</p>

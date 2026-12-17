@@ -203,6 +203,7 @@ const PendingSellers = () => {
                         addonCateringEnabled: s.addonCateringEnabled ?? false,
                         addonCateringPrice: s.addonCateringPrice ?? 0,
                         physicalPaymentEnabled: s.physicalPaymentEnabled ?? false,
+                        physicalPaymentOfflineEnabled: s.physicalPaymentOfflineEnabled ?? false,
                         paymentQrCode: s.paymentQrCode ?? "",
                         reviewCategoriesEnabled: s.reviewCategoriesEnabled || [],
                         showStandardDateTime: s.showStandardDateTime ?? false,
@@ -399,6 +400,7 @@ const PendingSellers = () => {
                         addonCateringEnabled: s.addonCateringEnabled ?? false,
                         addonCateringPrice: s.addonCateringPrice ?? 0,
                         physicalPaymentEnabled: s.physicalPaymentEnabled ?? false,
+                        physicalPaymentOfflineEnabled: s.physicalPaymentOfflineEnabled ?? false,
                         paymentQrCode: s.paymentQrCode ?? "",
                         reviewCategoriesEnabled: s.reviewCategoriesEnabled || [],
                         showStandardDateTime: s.showStandardDateTime ?? false,
@@ -843,6 +845,7 @@ const PendingSellers = () => {
                                                         addonCateringEnabled: s.addonCateringEnabled ?? false,
                                                         addonCateringPrice: s.addonCateringPrice ?? 0,
                                                         physicalPaymentEnabled: s.physicalPaymentEnabled ?? false,
+                                                        physicalPaymentOfflineEnabled: s.physicalPaymentOfflineEnabled ?? false,
                                                         paymentQrCode: s.paymentQrCode ?? "",
                                                         showStandardDateTime: s.showStandardDateTime ?? false,
                                                         showStandardDateTimeSlot: s.showStandardDateTimeSlot ?? false,
@@ -1875,7 +1878,7 @@ const PendingSellers = () => {
                                                             onChange={(e) => handleRazorpayToggle({ acceptsRazorpay: e.target.checked, razorpayOfflineEnabled: e.target.checked })}
                                                         />
                                                         <PermissionToggle
-                                                            label="Physical Payment Enabled"
+                                                            label="Physical Payment (Online)"
                                                             description="Allow customers to pay physically or via QR code"
                                                             checked={permissions.physicalPaymentEnabled}
                                                             activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
@@ -1889,6 +1892,24 @@ const PendingSellers = () => {
                                                                 } catch (err) {
                                                                     toast.error('Failed to update physical payment status');
                                                                     setPermissions(prev => ({ ...prev, physicalPaymentEnabled: !checked }));
+                                                                }
+                                                            }}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="Physical Payment (Offline)"
+                                                            description="Allow Physical Payment (seller QR / UPI ID) in seller Offline Booking"
+                                                            checked={permissions.physicalPaymentOfflineEnabled ?? false}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={async (e) => {
+                                                                const checked = e.target.checked;
+                                                                setPermissions(prev => ({ ...prev, physicalPaymentOfflineEnabled: checked }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { physicalPaymentOfflineEnabled: checked });
+                                                                    toast.success('Physical payment (offline) updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, physicalPaymentOfflineEnabled: checked } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update Physical payment (offline)');
+                                                                    setPermissions(prev => ({ ...prev, physicalPaymentOfflineEnabled: !checked }));
                                                                 }
                                                             }}
                                                         />
@@ -1929,7 +1950,7 @@ const PendingSellers = () => {
                                                             }}
                                                         />
 
-                                                        {permissions.physicalPaymentEnabled && (
+                                                        {(permissions.physicalPaymentEnabled || permissions.physicalPaymentOfflineEnabled) && (
                                                             <div className="space-y-2">
                                                                 <label className="text-[10px] font-bold text-slate-500 uppercase block">Payment QR Code / Barcode Link:</label>
                                                                 <div className="flex items-center gap-2">

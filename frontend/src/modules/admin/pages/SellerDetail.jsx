@@ -198,6 +198,7 @@ const SellerDetail = () => {
                 addonCateringEnabled: data.addonCateringEnabled ?? false,
                 addonCateringPrice: data.addonCateringPrice ?? 0,
                 physicalPaymentEnabled: data.physicalPaymentEnabled ?? false,
+                physicalPaymentOfflineEnabled: data.physicalPaymentOfflineEnabled ?? false,
                 paymentQrCode: data.paymentQrCode ?? "",
                 venueVisitsEnabled: data.venueVisitsEnabled ?? true,
                 isShopActive: data.isShopActive ?? true,
@@ -366,6 +367,7 @@ const SellerDetail = () => {
                 addonCateringEnabled: seller.addonCateringEnabled,
                 addonCateringPrice: Number(seller.addonCateringPrice || 0),
                 physicalPaymentEnabled: seller.physicalPaymentEnabled,
+                physicalPaymentOfflineEnabled: Boolean(seller.physicalPaymentOfflineEnabled),
                 paymentQrCode: seller.paymentQrCode,
                 acceptsCOD: seller.acceptsCOD,
                 acceptsRazorpay: seller.acceptsRazorpay,
@@ -1329,15 +1331,23 @@ const SellerDetail = () => {
                                                 <h5 className="text-[10px] font-black text-brand-600 uppercase tracking-widest mb-4">Physical Payment Options</h5>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 p-6 rounded-xl border border-slate-200">
                                                     <PermissionToggle
-                                                        label="Physical Payment Enabled"
+                                                        label="Physical Payment (Online)"
                                                         description="Allow customers to pay physically or via QR code"
                                                         checked={seller.physicalPaymentEnabled}
                                                         disabled={!isEditMode}
                                                         activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
                                                         onChange={handlePermissionChange('physicalPaymentEnabled')}
                                                     />
+                                                    <PermissionToggle
+                                                        label="Physical Payment (Offline)"
+                                                        description="Allow Physical Payment (seller QR / UPI ID) in seller Offline Booking"
+                                                        checked={seller.physicalPaymentOfflineEnabled ?? false}
+                                                        disabled={!isEditMode}
+                                                        activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                        onChange={handlePermissionChange('physicalPaymentOfflineEnabled')}
+                                                    />
 
-                                                    {seller.physicalPaymentEnabled && (
+                                                    {(seller.physicalPaymentEnabled || seller.physicalPaymentOfflineEnabled) && (
                                                         <div className="space-y-2">
                                                             <label className="text-[10px] font-bold text-slate-500 uppercase block">Payment QR Code / Barcode Link:</label>
                                                             <div className="flex items-center gap-2">

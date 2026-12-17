@@ -978,7 +978,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         let cancelled = false;
         const fetchVariantUsage = async () => {
             try {
-                const res = await axiosInstance.get(`/events/slots/${selectedSeller._id}?date=${encodeURIComponent(activeDate)}`);
+                // Offline booking opened with invoice "Edit": its own slot must not show as booked.
+                let editId = '';
+                if (isOfflineBooking) { try { editId = JSON.parse(sessionStorage.getItem('jalapino_offline_booking_edit') || 'null')?._id || ''; } catch { editId = ''; } }
+                const res = await axiosInstance.get(`/events/slots/${selectedSeller._id}?date=${encodeURIComponent(activeDate)}${editId ? `&editBookingId=${editId}` : ''}`);
                 if (!cancelled) {
                     setProductVariantUsageBySlot(res.data?.result?.productVariantUsageBySlot || {});
                     setProductVariantUsageByDate(res.data?.result?.productVariantUsageByDate || {});
