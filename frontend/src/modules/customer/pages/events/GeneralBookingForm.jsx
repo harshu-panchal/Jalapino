@@ -385,7 +385,9 @@ const GeneralBookingForm = () => {
 
     if (!venue) return null;
 
-    const adultPricePerMember = venue.price || 1000;
+    // No price filled by the seller -> 'Price not available' and the booking is stopped.
+    const adultPricePerMember = Number(venue.price || venue.tickets?.[0]?.salePrice || venue.tickets?.[0]?.price) || 0;
+    const noPrice = !(adultPricePerMember > 0);
     const isChildPolicyEnabled = Boolean(
         (venue?.sellerId?.shopTimingsEnabled || activeVenue?.sellerId?.shopTimingsEnabled) &&
         (venue?.sellerId?.childTicketPolicyEnabled || activeVenue?.sellerId?.childTicketPolicyEnabled)
@@ -960,7 +962,7 @@ const GeneralBookingForm = () => {
                             )}
                             <div className="flex justify-between items-center border-t border-slate-100 pt-2 text-sm font-black text-slate-800">
                                 <span>Total Payable</span>
-                                <span className="text-lg font-black text-slate-900">₹{totalAmount}</span>
+                                <span className="text-lg font-black text-slate-900">{noPrice ? 'Price not available' : `₹${totalAmount}`}</span>
                             </div>
                         </div>
                     </div>
@@ -968,10 +970,10 @@ const GeneralBookingForm = () => {
                     {/* Submit Booking Button */}
                     <button 
                         type="submit"
-                        disabled={isLoading}
+                        disabled={isLoading || noPrice}
                         className="w-full bg-slate-900 text-white font-bold rounded-2xl py-4 hover:bg-black transition-all active:scale-[0.98] disabled:opacity-60 text-sm shadow-md"
                     >
-                        {isLoading ? 'Processing Booking...' : `Confirm & Pay ₹${totalAmount}`}
+                        {isLoading ? 'Processing Booking...' : noPrice ? 'Price not available' : `Confirm & Pay ₹${totalAmount}`}
                     </button>
                 </form>
             </div>

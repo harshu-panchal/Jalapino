@@ -36,9 +36,10 @@ export const sellerEventApi = {
 
     // Confirm COD payment
     // part = 'advance' -> only the advance received in cash; otherwise the full balance.
-    confirmCODPayment: async (id, part) => {
+    // mode (offline booking only) = 'CASH' | 'PHYSICAL': how the balance was received.
+    confirmCODPayment: async (id, part, mode) => {
         try {
-            const response = await axiosInstance.put(`/seller/events/reservations/${id}/confirm-cod`, part ? { part } : {});
+            const response = await axiosInstance.put(`/seller/events/reservations/${id}/confirm-cod`, { ...(part ? { part } : {}), ...(mode ? { mode } : {}) });
             return response.data;
         } catch (error) {
             console.error('Error confirming COD payment:', error);
@@ -50,6 +51,12 @@ export const sellerEventApi = {
     rejectPhysicalPayment: async (id) => {
         const response = await axiosInstance.put(`/seller/events/reservations/${id}/physical-not-received`);
         return response.data;
+    },
+
+    // Offline booking only: the booking as it is now in the DB, for the bill PDF.
+    getOfflineBill: async (id) => {
+        const response = await axiosInstance.get(`/seller/offline-bookings/${id}/bill`);
+        return response.data?.result;
     },
 
     // Offline booking only: change product quantities (date, time and rates stay the same).

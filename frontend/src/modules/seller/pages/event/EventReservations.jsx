@@ -6,7 +6,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Dialog from '@mui/material/Dialog';
 import { HiOutlineCheck, HiOutlineXMark, HiOutlineCalendarDays, HiOutlineUserGroup, HiOutlineMapPin, HiOutlineClock, HiOutlineCamera, HiOutlineVideoCamera } from 'react-icons/hi2';
 import axiosInstance from '@core/api/axios';
+import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
+import { downloadEventBill } from '@/shared/utils/eventBillPdf';
 
 // One date / time format on this screen: "20 Nov 2026" and "10:30 AM".
 const formatResDate = (value) => {
@@ -75,6 +77,8 @@ const getSecondAmount = (res) => {
         const codCollected = Number(res?.codAmountCollected) || 0;
         const isCollected = String(res?.paymentStatus || '').toUpperCase() === 'PAID';
         if (isCollected) {
+            // Offline booking: the money can be Cash + Physical Payment + Online, so the whole amount received is shown.
+            if (res?.bookingSource === 'OFFLINE') return { label: 'Total Paid', value: getPaidBreakdown(res).paid, isCod: true };
             const onlinePaid = Math.max(0, (Number(res?.amountPaid) || 0) - codCollected);
             const cash = codCollected > 0 ? codCollected : Math.max(0, total - onlinePaid);
             return { label: 'COD Collected (Cash)', value: cash, isCod: true };
@@ -186,6 +190,7 @@ const getEventStartIST = (res) => {
 };
 
 const EventReservations = () => {
+    const { user: sellerUser } = useAuth();
     const [reservations, setReservations] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [selectedRes, setSelectedRes] = useState(null);
@@ -375,10 +380,26 @@ const EventReservations = () => {
         }
     };
 
-    const handleConfirmCOD = async (id, part) => {
+    // Offline booking: bill PDF with the latest payment and quantities from the DB.
+    const [billLoadingId, setBillLoadingId] = useState(null);
+    const handleDownloadBill = async (id) => {
+        if (billLoadingId) return;
+        setBillLoadingId(id);
+        try {
+            const booking = await sellerEventApi.getOfflineBill(id);
+            if (!booking?._id) throw new Error('Booking not found');
+            await downloadEventBill(booking, { sellerCopy: true });
+        } catch (error) {
+            alert(error?.response?.data?.message || 'Failed to download the bill');
+        } finally {
+            setBillLoadingId(null);
+        }
+    };
+
+    const handleConfirmCOD = async (id, part, mode) => {
         setLoadingResId(id);
         try {
-            const response = await sellerEventApi.confirmCODPayment(id, part);
+            const response = await sellerEventApi.confirmCODPayment(id, part, mode);
             const saved = response?.result || response?.data || {};
             const patch = {
                 paymentStatus: saved.paymentStatus || (part === 'advance' ? 'ADVANCE_PAID' : 'PAID'),
@@ -386,6 +407,7 @@ const EventReservations = () => {
                 ...(saved.amountPaid !== undefined ? { amountPaid: saved.amountPaid } : {}),
                 ...(saved.codAmountCollected !== undefined ? { codAmountCollected: saved.codAmountCollected } : {}),
                 ...(saved.overallStatus ? { overallStatus: saved.overallStatus } : {}),
+                ...(saved.offlineUpi !== undefined ? { offlineUpi: saved.offlineUpi, paymentMode: saved.paymentMode } : {}),
             };
             // Completed booking stays COMPLETED after saving COD paid.
             setReservations(prev => prev.map(r => r._id === id ? { ...r, ...patch, status: r.status === 'completed' ? 'completed' : patch.status } : r));
@@ -394,7 +416,7 @@ const EventReservations = () => {
             }
         } catch (error) {
             console.error('Failed to confirm COD payment:', error);
-            alert('Failed to confirm COD payment');
+            alert((mode && error?.response?.data?.message) || 'Failed to confirm COD payment');
         } finally {
             setLoadingResId(null);
         }
@@ -440,10 +462,21 @@ const EventReservations = () => {
         return { label: 'REQUESTED', color: 'bg-amber-100 text-amber-700 border-amber-200' };
     };
 
+    // Balance save buttons. Offline booking: Cash, and Physical Payment when the admin turned 'Physical Payment (Offline)' ON.
+    // Online booking: one "Save COD Paid" button.
+    const getBalanceButtons = (res) => (res.bookingSource !== 'OFFLINE' ? [['Save COD Paid', undefined]]
+        : sellerUser?.physicalPaymentOfflineEnabled ? [['Save Cash Paid', 'CASH'], ['Save Physical Payment', 'PHYSICAL']]
+            : [['Save COD Paid', 'CASH']]);
+
     const getPaymentBadge = (res) => {
         if (!res) return { label: 'COD Pending', color: 'bg-amber-100 text-amber-800 border-amber-200', isPendingCOD: true };
         const mode = String(res.paymentMode || 'COD').toUpperCase();
         const status = String(res.paymentStatus || 'PENDING').toUpperCase();
+
+        // Offline booking can be paid in more than one mode, so only "Paid" (the amounts mode wise are in the popup).
+        if (res.bookingSource === 'OFFLINE' && status === 'PAID') {
+            return { label: 'Paid', color: 'bg-emerald-100 text-emerald-800 border-emerald-200', isPendingCOD: false };
+        }
 
         // Physical / QR payment: customer entered a UTR, seller must verify it.
         if (mode === 'PHYSICAL') {
@@ -652,11 +685,12 @@ const EventReservations = () => {
                                             )}
 
                                             {/* Save COD Paid - COD only, after "Mark as Completed" */}
-                                            {paymentBadge.isPendingCOD && (res.status === 'completed' || !(getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt)) && (
+                                            {paymentBadge.isPendingCOD && (res.status === 'completed' || !(getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt)) && getBalanceButtons(res).map(([label, mode]) => (
                                                 <button
+                                                    key={label}
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        handleConfirmCOD(res._id);
+                                                        handleConfirmCOD(res._id, undefined, mode);
                                                     }}
                                                     disabled={loadingResId === res._id}
                                                     className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
@@ -667,12 +701,23 @@ const EventReservations = () => {
                                                     ) : (
                                                         <HiOutlineCheck className="w-3.5 h-3.5" />
                                                     )}
-                                                    Save COD Paid
+                                                    {label}
                                                 </button>
-                                            )}
+                                            ))}
                                         </div>
                                     </div>
                                 </div>
+
+                                {res.bookingSource === 'OFFLINE' && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); handleDownloadBill(res._id); }}
+                                        disabled={billLoadingId === res._id}
+                                        className="mt-2 w-full rounded-xl border border-indigo-200 bg-indigo-50 py-2.5 text-sm font-bold text-indigo-700 hover:bg-indigo-100 transition-colors disabled:opacity-60"
+                                    >
+                                        {billLoadingId === res._id ? 'Downloading...' : 'Download Bill'}
+                                    </button>
+                                )}
 
                                 {res.status === 'pending' && (
                                     <div className="flex gap-3 mt-3 pt-3 border-t border-slate-100">
@@ -815,9 +860,10 @@ const EventReservations = () => {
                                                 Save Advance Paid (₹{getSecondAmount(selectedRes).value.toLocaleString('en-IN')} Cash)
                                             </button>
                                         )}
-                                        {getPaymentBadge(selectedRes).isPendingCOD && (selectedRes.status === 'completed' || !(getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0))) && (
+                                        {getPaymentBadge(selectedRes).isPendingCOD && (selectedRes.status === 'completed' || !(getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0))) && getBalanceButtons(selectedRes).map(([label, mode]) => (
                                             <button
-                                                onClick={() => handleConfirmCOD(selectedRes._id)}
+                                                key={label}
+                                                onClick={() => handleConfirmCOD(selectedRes._id, undefined, mode)}
                                                 disabled={loadingResId === selectedRes._id}
                                                 className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
                                             >
@@ -826,16 +872,21 @@ const EventReservations = () => {
                                                 ) : (
                                                     <HiOutlineCheck className="w-3.5 h-3.5" />
                                                 )}
-                                                Save COD Paid
+                                                {label}
                                             </button>
-                                        )}
+                                        ))}
                                     </div>
                                     {/* Amount actually paid (online / COD cash) */}
                                     {(() => {
                                         const p = getPaidBreakdown(selectedRes);
+                                        const offline = selectedRes.bookingSource === 'OFFLINE';
+                                        const upi = offline ? Math.min(p.cod, Number(selectedRes.offlineUpi) || 0) : 0;
+                                        const cash = Math.round((p.cod - upi) * 100) / 100;
                                         const rows = [
                                             p.online > 0 && ['Paid Online', p.online, 'text-purple-700'],
-                                            p.cod > 0 && [String(selectedRes.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', p.cod, 'text-emerald-700'],
+                                            offline && cash > 0 && ['Paid in Cash', cash, 'text-emerald-700'],
+                                            offline && upi > 0 && ['Physical Payment', upi, 'text-emerald-700'],
+                                            !offline && p.cod > 0 && [String(selectedRes.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', p.cod, 'text-emerald-700'],
                                             ['Total Paid', p.paid, 'text-slate-900'],
                                             p.balance > 0 && [p.isCod ? 'Balance Due (Cash)' : 'Balance Due', p.balance, 'text-amber-700'],
                                         ].filter(Boolean);

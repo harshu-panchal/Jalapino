@@ -3,6 +3,7 @@ import Setting from '../models/setting.js';
 import EventBooking from '../models/event/EventBooking.js';
 import EventReservation from '../models/event/EventReservation.js';
 import EventPayout from '../models/event/EventPayout.js';
+import OfflinePaymentLink from '../models/event/OfflinePaymentLink.js';
 import SellerCalendar from '../models/event/SellerCalendar.js';
 import Seller from '../models/seller.js';
 import Product from '../models/product.js';
@@ -1629,11 +1630,138 @@ export const createOfflineRazorpayOrder = async (req, res) => {
     }
 };
 
+// Offline booking payment link (Razorpay Payment Links): a new link for every payment, for the exact amount.
+const getOfflineRazorpay = () => new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+// Link state from Razorpay (only this seller's own link); paymentId only when it is fully paid.
+const getOfflinePaymentLink = async (linkId, sellerId) => {
+    if (!/^plink_[A-Za-z0-9]+$/.test(String(linkId || ''))) return null;
+    const link = await getOfflineRazorpay().paymentLink.fetch(String(linkId));
+    if (String(link?.notes?.offlineSellerId || '') !== String(sellerId)) return null;
+    const payment = link.status === 'paid' ? [].concat(link.payments || []).find(p => p?.payment_id && p.status === 'captured') : null;
+    return { id: link.id, url: link.short_url, amount: offRound2(Number(link.amount) / 100), status: link.status, paymentId: payment?.payment_id || '' };
+};
+
+// Booking data without the Razorpay part (that is known only after the payment).
+const getOfflineBookingBody = (body) => JSON.stringify({ ...body, payment: { ...(body?.payment || {}), razorpay: null } });
+
+// POST /seller/offline-bookings/razorpay/link { amount, name, mobile, booking }
+export const createOfflinePaymentLink = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const seller = await Seller.findById(sellerId).select('shopName name acceptsRazorpay razorpayOfflineEnabled').lean();
+        if (!seller) return handleResponse(res, 404, 'Seller not found');
+        if ((seller.razorpayOfflineEnabled ?? seller.acceptsRazorpay) === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
+        const amount = offRound2(req.body?.amount);
+        if (!(amount >= 1)) return handleResponse(res, 400, 'Amount must be at least ₹1');
+        const name = String(req.body?.name || '').trim().slice(0, 50);
+        const mobile = String(req.body?.mobile || '').replace(/\D/g, '').slice(-10);
+        const link = await getOfflineRazorpay().paymentLink.create({
+            amount: Math.round(amount * 100),
+            currency: 'INR',
+            accept_partial: false,
+            description: `Booking payment - ${seller.shopName || seller.name || 'Jalpaino'}`.slice(0, 200),
+            customer: { ...(name ? { name } : {}), ...(mobile.length === 10 ? { contact: `+91${mobile}` } : {}) },
+            notify: { sms: mobile.length === 10, email: false }, // Razorpay sends the link to the customer by SMS
+            reminder_enable: false,
+            notes: { offlineSellerId: String(sellerId) },
+        });
+        // The bill is kept with the link: the webhook saves the booking from it.
+        if (req.body?.booking && typeof req.body.booking === 'object') {
+            try {
+                await OfflinePaymentLink.create({ linkId: link.id, seller: sellerId, amount, bookingBody: getOfflineBookingBody(req.body.booking) });
+            } catch (error) {
+                await getOfflineRazorpay().paymentLink.cancel(link.id).catch(() => {});
+                throw error;
+            }
+        }
+        return handleResponse(res, 200, 'Payment link created', { id: link.id, url: link.short_url, amount, status: link.status, paymentId: '' });
+    } catch (error) {
+        console.error('Offline payment link error:', error?.error || error?.message);
+        return handleResponse(res, 500, error?.error?.description || error.message || 'Could not create the payment link');
+    }
+};
+
+// GET /seller/offline-bookings/razorpay/link/:linkId
+export const getOfflinePaymentLinkStatus = async (req, res) => {
+    try {
+        const link = await getOfflinePaymentLink(req.params.linkId, req.user.id || req.user._id);
+        if (!link) return handleResponse(res, 404, 'Payment link not found');
+        const saved = link.paymentId ? await OfflinePaymentLink.findOne({ linkId: link.id }).select('bookingId').lean() : null;
+        return handleResponse(res, 200, 'Payment link', { ...link, bookingId: saved?.bookingId || '' });
+    } catch (error) {
+        return handleResponse(res, 500, error?.error?.description || error.message || 'Could not check the payment link');
+    }
+};
+
+// POST /seller/offline-bookings/razorpay/link/:linkId/cancel
+export const cancelOfflinePaymentLink = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const link = await getOfflinePaymentLink(req.params.linkId, sellerId);
+        if (!link) return handleResponse(res, 404, 'Payment link not found');
+        if (link.status === 'created') await getOfflineRazorpay().paymentLink.cancel(link.id);
+        // Paid just before the cancel -> the payment is returned, not lost.
+        return handleResponse(res, 200, 'Payment link', link.status === 'created' ? { ...link, status: 'cancelled' } : link);
+    } catch (error) {
+        return handleResponse(res, 500, error?.error?.description || error.message || 'Could not cancel the payment link');
+    }
+};
+
 // A cancelled / completed offline booking can't be edited or cancelled again.
 const getOfflineBookingLockReason = (booking) => {
     if (booking.overallStatus === 'CANCELLED') return 'This booking is already cancelled.';
     if (booking.overallStatus === 'COMPLETED') return 'This booking is already completed.';
     return '';
+};
+
+// Offline booking: how much of the money with the seller (codAmountCollected) is Physical Payment; the rest is Cash.
+// The customer's verified QR payment (UTR) after the bill is Physical Payment too.
+export const getOfflineUpiPart = (booking) => {
+    const withSeller = Math.min(offRound2(booking.amountPaid), offRound2(booking.codAmountCollected));
+    return booking.paymentMode === 'PHYSICAL' && booking.physicalPaymentRef
+        ? offRound2(Math.max(0, withSeller - offRound2(booking.offlineBill?.cash)))
+        : Math.min(withSeller, offRound2(booking.offlineBill?.upi));
+};
+
+// GET /seller/offline-bookings/:id/payment - what is received now, mode wise (for the bill; read only).
+export const getOfflineBookingPayment = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const booking = mongoose.Types.ObjectId.isValid(req.params.id)
+            ? await EventBooking.findOne({ _id: req.params.id, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
+                .select('totalAmount amountPaid codAmountCollected offlineBill razorpayPayments paymentMode physicalPaymentRef paymentStatus overallStatus').lean()
+            : null;
+        if (!booking) return handleResponse(res, 404, 'Booking not found');
+        const received = offRound2(booking.amountPaid);
+        const withSeller = Math.min(received, offRound2(booking.codAmountCollected)); // cash + Physical Payment
+        const upi = getOfflineUpiPart(booking);
+        return handleResponse(res, 200, 'Booking payment', {
+            totalAmount: offRound2(booking.totalAmount),
+            paid: { cash: offRound2(withSeller - upi), upi, online: offRound2(received - withSeller) },
+            razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean),
+            overallStatus: booking.overallStatus,
+        });
+    } catch (error) {
+        console.error('Offline booking payment fetch error:', error);
+        return handleResponse(res, 500, 'Failed to fetch the booking payment');
+    }
+};
+
+// GET /seller/offline-bookings/:id/bill - the booking as it is now, for "Download Bill" in Event Reservations (read only).
+export const getOfflineBookingBill = async (req, res) => {
+    try {
+        const sellerId = req.user.id || req.user._id;
+        const booking = mongoose.Types.ObjectId.isValid(req.params.id)
+            ? await EventBooking.findOne({ _id: req.params.id, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
+                .populate('services.seller', 'name shopName address state phone gstNumber advanceBookingEnabled')
+                .lean()
+            : null;
+        if (!booking?.offlineBill) return handleResponse(res, 404, 'Booking not found');
+        return handleResponse(res, 200, 'Booking bill', booking);
+    } catch (error) {
+        console.error('Offline booking bill fetch error:', error);
+        return handleResponse(res, 500, 'Failed to fetch the bill');
+    }
 };
 
 // POST /seller/offline-bookings/:id/cancel { reason } - invoice "Cancel" (no automatic refund).
@@ -1791,8 +1919,111 @@ export const updateOfflineBookingQuantities = async (req, res) => {
     }
 };
 
+// Booking paid with a payment link: saved only once, by the checkout page or by the webhook (whichever is first).
+const saveOfflineLinkBooking = async (req, res) => {
+    const sellerId = req.user.id || req.user._id;
+    const linkId = String(req.body.payment.razorpay.payment_link_id);
+    let claimed = null;
+    try {
+        // One of them saves; the other waits a little and gets the same booking.
+        for (let i = 0; i < 20 && !claimed; i += 1) {
+            claimed = await OfflinePaymentLink.findOneAndUpdate(
+                { linkId, seller: sellerId, booking: null, $or: [{ claimedAt: null }, { claimedAt: { $lt: new Date(Date.now() - 60000) } }] },
+                { $set: { claimedAt: new Date() } },
+                { new: true }
+            ).lean();
+            if (claimed) break;
+            const link = await OfflinePaymentLink.findOne({ linkId, seller: sellerId }).lean();
+            if (!link) return createOfflineEventBooking(req, res, true); // link without a kept bill: as before
+            if (link.booking) {
+                // Same bill = the booking already saved for this payment. Another bill can't use this payment again.
+                const booking = getOfflineBookingBody(req.body) === link.bookingBody ? await EventBooking.findOne({ _id: link.booking, overallStatus: { $ne: 'CANCELLED' } }) : null;
+                if (booking) return handleResponse(res, 200, 'Offline booking saved', booking);
+                return handleResponse(res, 409, `This payment is already saved in booking ${link.bookingId}.`);
+            }
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        if (!claimed) return handleResponse(res, 503, 'This booking is being saved. Please try again in a few seconds.');
+
+        const out = { code: 500, body: {} };
+        await createOfflineEventBooking(req, { status(code) { out.code = code; return this; }, json(body) { out.body = body; return this; } }, true);
+        let saved = out.code < 300 ? out.body?.result : null;
+        if (out.code === 409) {
+            // Saved earlier, but the link was not marked (server stopped in between).
+            const { paymentId } = await getOfflinePaymentLink(linkId, sellerId) || {};
+            saved = paymentId ? await EventBooking.findOne({ 'razorpayPayments.paymentId': paymentId, 'services.seller': sellerId }).select('_id bookingId').lean() : null;
+        }
+        await OfflinePaymentLink.updateOne({ _id: claimed._id }, { $set: saved?._id
+            ? { booking: saved._id, bookingId: saved.bookingId, claimedAt: null, lastError: '' }
+            : { claimedAt: null, lastError: String(out.body?.message || 'Could not save the booking') } });
+        return res.status(out.code).json(out.body);
+    } catch (error) {
+        console.error('Offline payment link booking error:', error?.error || error?.message);
+        if (claimed) await OfflinePaymentLink.updateOne({ _id: claimed._id, booking: null }, { $set: { claimedAt: null } }).catch(() => {});
+        return handleResponse(res, 500, 'Failed to save offline booking. Please try again.');
+    }
+};
+
+// Link paid while the seller may not be on the checkout page: the seller gets a notification,
+// also when the booking could not be saved (with the reason), so a received payment is never missed.
+const notifyOfflineLinkPaid = async (link, customer, out) => {
+    try {
+        const now = await OfflinePaymentLink.findById(link._id).select('booking bookingId lastError').lean();
+        // Server problem the first time: Razorpay sends the webhook again, so the seller is told only if it fails again.
+        if (!now?.booking && out.code >= 500 && !link.lastError) return;
+        const paid = `₹${Number(link.amount).toLocaleString('en-IN')} received by payment link`;
+        const from = [String(customer?.name || '').trim(), String(customer?.mobile || '').trim()].filter(Boolean).join(', ');
+        emitSellerNotification('EVENT_BOOKING_PAYMENT_RECEIVED', {
+            userId: link.seller,
+            bookingId: now?.booking || link._id,
+            title: now?.booking ? 'Payment Link Paid' : 'Payment Received - Booking Not Saved',
+            message: now?.booking
+                ? `${paid}${from ? ` from ${from}` : ''}. Offline booking ${now.bookingId} is confirmed.`
+                : `${paid}${from ? ` from ${from}` : ''}, but the booking is not saved. Reason: ${String(now?.lastError || out.body?.message || 'Unknown').replace(/\.+$/, '')}. Payment ID: ${link.paymentId}. Please contact the customer.`,
+        });
+    } catch (error) {
+        console.error('Payment link notification error:', error?.message);
+    }
+};
+
+// POST /payments/webhook/razorpay (called by Razorpay, raw body). Only offline booking payment links are handled.
+export const handleRazorpayLinkWebhook = async (req, res) => {
+    try {
+        const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+        if (!secret) return handleResponse(res, 503, 'Webhook is not set up');
+        const signature = Buffer.from(String(req.headers['x-razorpay-signature'] || ''));
+        const expected = Buffer.from(Buffer.isBuffer(req.body) ? crypto.createHmac('sha256', secret).update(req.body).digest('hex') : '');
+        if (!expected.length || signature.length !== expected.length || !crypto.timingSafeEqual(signature, expected)) return handleResponse(res, 401, 'Invalid signature');
+
+        const event = JSON.parse(req.body.toString('utf8'));
+        const linkId = String(event?.payload?.payment_link?.entity?.id || '');
+        if (event?.event !== 'payment_link.paid' || !linkId) return handleResponse(res, 200, 'Ignored');
+        const link = await OfflinePaymentLink.findOne({ linkId }).lean();
+        if (!link) return handleResponse(res, 200, 'Ignored'); // not an offline booking link
+        if (link.booking) return handleResponse(res, 200, 'Already saved');
+
+        // Checked with Razorpay again; not shown as paid yet -> Razorpay sends this again later.
+        const { paymentId } = await getOfflinePaymentLink(linkId, link.seller) || {};
+        if (!paymentId) return handleResponse(res, 500, 'Payment is not confirmed yet');
+        await OfflinePaymentLink.updateOne({ _id: link._id }, { $set: { paymentId } });
+
+        const body = JSON.parse(link.bookingBody);
+        body.payment = { ...(body.payment || {}), razorpay: { payment_link_id: linkId } };
+        const out = { code: 500, body: {} };
+        await saveOfflineLinkBooking({ user: { id: String(link.seller) }, body }, { status(code) { out.code = code; return this; }, json(data) { out.body = data; return this; } });
+        if (out.code >= 300 && out.code !== 409) console.error(`Payment link ${linkId} is paid but the booking is not saved: ${out.body?.message}`);
+        await notifyOfflineLinkPaid({ ...link, paymentId }, body.offlineCustomer, out);
+        // 5xx: Razorpay sends it again. 4xx: trying again would not help, the reason is kept with the link.
+        return handleResponse(res, out.code >= 500 ? 500 : 200, out.code >= 500 ? 'Please send again' : 'OK');
+    } catch (error) {
+        console.error('Razorpay webhook error:', error?.error || error?.message);
+        return handleResponse(res, 500, 'Please send again');
+    }
+};
+
 // POST /seller/offline-bookings (editBookingId = update that booking)
-export const createOfflineEventBooking = async (req, res) => {
+export const createOfflineEventBooking = async (req, res, linkClaimed = false) => {
+    if (req.body?.payment?.razorpay?.payment_link_id && linkClaimed !== true) return saveOfflineLinkBooking(req, res);
     try {
         const sellerId = req.user.id || req.user._id;
         const { offlineCustomer = {}, eventData = {}, selectedCategories = [], selectedProducts = [], selectedShop = null, bill = {}, payment = {}, editBookingId = null, eventDetailsOff = false } = req.body || {};
@@ -1940,7 +2171,7 @@ export const createOfflineEventBooking = async (req, res) => {
         let onlineDue = 0;
         if (extra >= 0) {
             const extraCash = isMix ? Math.min(extra, offRound2(offPositive(payment.cash))) : (mode === 'Cash' ? extra : 0);
-            const extraUpi = !isMix && mode === 'UPI' ? extra : 0;
+            const extraUpi = isMix ? Math.min(offRound2(extra - extraCash), offRound2(offPositive(payment.upi))) : (mode === 'UPI' ? extra : 0);
             if (extraUpi > 0 && !seller.physicalPaymentOfflineEnabled) return handleResponse(res, 400, 'Physical Payment (Offline) is not enabled for this seller.');
             cash = offRound2(cash + extraCash);
             upi = offRound2(upi + extraUpi);
@@ -1955,14 +2186,28 @@ export const createOfflineEventBooking = async (req, res) => {
         let razorpayRecord = null;
         if (onlineDue > 0) {
             if ((seller.razorpayOfflineEnabled ?? seller.acceptsRazorpay) === false) return handleResponse(res, 400, 'Online payment (Razorpay) is not enabled for this seller.');
-            const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment.razorpay || {};
-            if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return handleResponse(res, 400, `Please collect the online amount ₹${onlineDue} with Razorpay first.`);
+            let { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment.razorpay || {};
+            // Paid with a payment link: no signature, the link itself is checked with Razorpay.
+            let paymentLink = null;
+            if (payment.razorpay?.payment_link_id) {
+                try {
+                    paymentLink = await getOfflinePaymentLink(payment.razorpay.payment_link_id, sellerId);
+                } catch {
+                    return handleResponse(res, 503, 'Could not check the payment with Razorpay. Please click Generate Bill again in a few seconds.');
+                }
+            }
+            if (payment.razorpay?.payment_link_id) {
+                if (!paymentLink?.paymentId) return handleResponse(res, 400, 'The payment link is not paid yet.');
+                razorpay_payment_id = paymentLink.paymentId;
+            }
+            if (!paymentLink && (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature)) return handleResponse(res, 400, `Please collect the online amount ₹${onlineDue} with Razorpay first.`);
             const expectedSignature = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex');
-            if (expectedSignature !== razorpay_signature) return handleResponse(res, 400, 'Invalid Razorpay signature');
+            if (!paymentLink && expectedSignature !== razorpay_signature) return handleResponse(res, 400, 'Invalid Razorpay signature');
             if (await EventBooking.exists({ 'razorpayPayments.paymentId': razorpay_payment_id })) return handleResponse(res, 409, 'This Razorpay payment is already used for another booking.');
             const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
-            const [rzpOrder, rzpPayment] = await Promise.all([razorpay.orders.fetch(razorpay_order_id), razorpay.payments.fetch(razorpay_payment_id)]);
-            if (String(rzpOrder?.notes?.offlineSellerId || '') !== String(sellerId) || rzpPayment?.order_id !== razorpay_order_id) return handleResponse(res, 400, 'This payment does not belong to this seller');
+            const [rzpOrder, rzpPayment] = await Promise.all([paymentLink ? null : razorpay.orders.fetch(razorpay_order_id), razorpay.payments.fetch(razorpay_payment_id)]);
+            if (paymentLink) razorpay_order_id = rzpPayment?.order_id; // the link's seller is already checked
+            else if (String(rzpOrder?.notes?.offlineSellerId || '') !== String(sellerId) || rzpPayment?.order_id !== razorpay_order_id) return handleResponse(res, 400, 'This payment does not belong to this seller');
             if (rzpPayment.status !== 'captured') return handleResponse(res, 400, 'Razorpay payment is not completed yet');
             const paid = offRound2(Number(rzpPayment.amount) / 100);
             if (Math.abs(paid - onlineDue) > 0.01) return handleResponse(res, 400, `Razorpay paid ₹${paid} but the online amount is ₹${onlineDue}`);

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import DashboardLayout from "@shared/layout/DashboardLayout";
 import { setActiveRole, ROLES } from "@core/auth/activeRoleStore";
 import { useAuth } from "@core/context/AuthContext";
@@ -57,6 +57,7 @@ const SellerCustomizations = React.lazy(() => import("../pages/event/SellerCusto
 // Offline Booking: same Plan My Event seller page + checkout as online booking, for walk-in customers.
 const OfflineBooking = React.lazy(() => import("../pages/event/OfflineBooking"));
 const EventCheckoutPage = React.lazy(() => import("../../customer/pages/events/EventCheckoutPage"));
+const OfflineQuotationList = React.lazy(() => import("../../customer/pages/events/OfflineQuotationList"));
 
 const navItems = [
   { label: "Dashboard", path: "/seller", icon: HiOutlineSquares2X2, end: true },
@@ -117,6 +118,7 @@ const eventNavItems = [
 
 const SellerRoutes = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
 
   useEffect(() => {
     setActiveRole(ROLES.SELLER);
@@ -214,6 +216,11 @@ const SellerRoutes = () => {
   if (!canOfflineBooking) {
     activeNavItems = activeNavItems.filter(item => !['Offline Booking'].includes(item.label));
   }
+  // Offline Quotation: right below Offline Booking (same saved quotation list as on the offline checkout).
+  const offlineBookingIndex = activeNavItems.findIndex(item => item.label === 'Offline Booking');
+  if (offlineBookingIndex !== -1) {
+    activeNavItems.splice(offlineBookingIndex + 1, 0, { label: "Offline Quotation", path: "/seller/offline-quotation", icon: HiOutlineClipboardDocumentList });
+  }
 
   return (
     <DashboardLayout navItems={activeNavItems} title={isEventSeller && !isRetailEnabled ? "Event Management" : isRetailEnabled && !isEventSeller ? "Seller Panel" : "Seller & Event Dashboard"}>
@@ -270,6 +277,7 @@ const SellerRoutes = () => {
               <>
                 <Route path="/offline-booking" element={<OfflineBooking />} />
                 <Route path="/offline-booking/checkout" element={<EventCheckoutPage />} />
+                <Route path="/offline-quotation" element={<OfflineQuotationList open onClose={() => navigate('/seller', { replace: true })} />} />
               </>
             )}
           </>

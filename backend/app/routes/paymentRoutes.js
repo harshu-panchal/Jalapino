@@ -4,6 +4,7 @@ import {
   verifyPaymentStatus,
   handlePhonePeWebhook,
 } from "../controller/paymentController.js";
+import { handleRazorpayLinkWebhook } from "../controller/eventBookingController.js";
 import { verifyToken } from "../middleware/authMiddleware.js";
 import { paymentRouteRateLimiter } from "../middleware/securityMiddlewares.js";
 
@@ -39,6 +40,16 @@ paymentRoute.post(
   "/webhook/phonepe",
   express.raw({ type: "application/json" }), // SDK needs raw body for verification
   handlePhonePeWebhook,
+);
+
+/**
+ * Razorpay Webhook (offline booking payment links).
+ * Auth: None (verified with the x-razorpay-signature header)
+ */
+paymentRoute.post(
+  "/webhook/razorpay",
+  express.raw({ type: "application/json" }),
+  handleRazorpayLinkWebhook,
 );
 
 export default paymentRoute;

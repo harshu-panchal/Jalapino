@@ -78,19 +78,21 @@ const getProductPricing = (product) => {
 
     // 2. Click-box add-ons (TOGAL 2: Price click on box - optional, included when selected)
     let selectedClickBoxExtra = 0;
+    let clickBoxList = [];
     if (product?.selectedAddOns && Array.isArray(product.selectedAddOns)) {
         // Only sum items from selectedAddOns that are not already counted in fixedExtra
         const fixedNames = new Set(validFixedList.map(f => f.name?.trim().toLowerCase()));
-        selectedClickBoxExtra = product.selectedAddOns
-            .filter(item => !fixedNames.has(item.name?.trim().toLowerCase()))
+        clickBoxList = product.selectedAddOns.filter(item => !fixedNames.has(item.name?.trim().toLowerCase()));
+        selectedClickBoxExtra = clickBoxList
             .reduce((sum, item) => sum + (Number(item.price) || 0), 0);
     }
 
     const totalAddOnExtra = fixedExtra + selectedClickBoxExtra;
+    const addOnList = [...(hasAddOn ? validFixedList : []), ...clickBoxList];
 
     const hasSalePrice = salePrice > 0 && salePrice < originalPrice;
     const baseUnitPrice = hasSalePrice ? salePrice : originalPrice;
-    return { originalPrice, unitPrice: baseUnitPrice + totalAddOnExtra, baseUnitPrice, hasSalePrice, fixedExtra, selectedClickBoxExtra, totalAddOnExtra };
+    return { originalPrice, unitPrice: baseUnitPrice + totalAddOnExtra, baseUnitPrice, hasSalePrice, fixedExtra, selectedClickBoxExtra, totalAddOnExtra, addOnList };
 };
 
 // Plan My Event GST (product HSN from DB): 'exclusive' adds the GST % on top of the line amount,
@@ -102,6 +104,14 @@ const getProductGst = (product, lineBase = 0) => {
     const gstAmount = gstType === 'exclusive' ? Math.round((Number(lineBase) || 0) * gstPercentage) / 100 : 0;
     return { gstPercentage, gstType, gstAmount };
 };
+
+// Offline booking: every add-on (e.g. Hall charge) is shown on its own line with its own price.
+// Product line amount = line total - these amounts, so the totals stay the same.
+const getOfflineAddOnRows = (product, pricing) => pricing.addOnList.map((item) => {
+    const price = Number(item.price) || 0;
+    const { gstAmount } = getProductGst(product, price);
+    return { name: String(item.name || '').trim() || 'Add-on', price, gstAmount, amount: Math.round((price + gstAmount) * 100) / 100 };
+});
 
 // "Your Event Details" as [label, value] rows, ONLY for fields the customer filled.
 // Same rows are shown in Plan Summary, Checkout, My Orders and the seller's reservation.
@@ -2663,17 +2673,20 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             const totalCap = Number(product.tickets[0]?.capacity ?? 0);
                                                             const remainingCap = Math.max(0, totalCap - soldCount);
                                                             const isSoldOut = totalCap > 0 && remainingCap <= 0;
+                                                            // Same price as the booking API; no price filled -> booking is stopped.
+                                                            const ticketPrice = Number(product.tickets?.[0]?.salePrice || product.tickets?.[0]?.price || product.price) || 0;
+                                                            const noPrice = !(ticketPrice > 0);
 
                                                             return (
                                                                 <button
                                                                     type="button"
-                                                                    disabled={isSoldOut}
+                                                                    disabled={isSoldOut || noPrice}
                                                                     onClick={() => {
-                                                                        if (isSoldOut) return;
+                                                                        if (isSoldOut || noPrice) return;
                                                                         const venueObj = {
                                                                             _id: product._id,
                                                                             name: product.name || selectedSeller?.shopName || selectedSeller?.name,
-                                                                            price: Number(product.tickets?.[0]?.salePrice || product.tickets?.[0]?.price || product.price || 1000),
+                                                                            price: ticketPrice,
                                                                             sellerId: selectedSeller,
                                                                             tickets: product.tickets || [],
                                                                         };
@@ -2686,12 +2699,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                             }
                                                                         });
                                                                     }}
-                                                                    className={`text-[11px] font-black uppercase tracking-wider px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 ${isSoldOut
+                                                                    className={`text-[11px] font-black uppercase tracking-wider px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 ${isSoldOut || noPrice
                                                                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                                                                         : 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md hover:opacity-95 active:scale-95'
                                                                         }`}
                                                                 >
-                                                                    {isSoldOut ? 'Sold Out' : '🎟️ Book Tickets'}
+                                                                    {isSoldOut ? 'Sold Out' : noPrice ? 'Price not available' : '🎟️ Book Tickets'}
                                                                 </button>
                                                             );
                                                         })() : isSelected ? (
@@ -3374,6 +3387,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     const lineOriginalTotal = (pricing.originalPrice * quantity) + pricing.totalAddOnExtra + lineGst.gstAmount;
                                     const variantKey = product.selectedVariant?.sku || product.selectedVariant?.name || pIdx;
                                     const cap = getProductCapacityConfig(product, product.selectedVariant);
+                                    const addOnRows = isOfflineBooking ? getOfflineAddOnRows(product, pricing) : [];
+                                    const addOnRowsTotal = addOnRows.reduce((s, a) => s + a.amount, 0);
+                                    const addOnRowsGst = addOnRows.reduce((s, a) => s + a.gstAmount, 0);
+                                    const productOnly = (v) => Math.round((v - addOnRowsTotal) * 100) / 100;
                                     return (
                                         <div key={`${product._id}-${variantKey}`} className="flex flex-col gap-0.5 text-slate-600">
                                             <div className="flex justify-between gap-4">
@@ -3387,7 +3404,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     {lineGst.gstPercentage > 0 && (
                                                         <span className="text-[10px] font-semibold text-slate-500">
                                                             {lineGst.gstType === 'exclusive'
-                                                                ? `+ GST ${lineGst.gstPercentage}% (Exclude): ₹${lineGst.gstAmount.toLocaleString('en-IN')}`
+                                                                ? `+ GST ${lineGst.gstPercentage}% (Exclude): ₹${(Math.round((lineGst.gstAmount - addOnRowsGst) * 100) / 100).toLocaleString('en-IN')}`
                                                                 : `GST ${lineGst.gstPercentage}% (Include in price)`}
                                                         </span>
                                                     )}
@@ -3409,9 +3426,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 </div>
                                                 <span className="flex items-center gap-2 font-semibold">
                                                     {pricing.hasSalePrice && lineOriginalTotal > lineTotal && (
-                                                        <span className="text-xs text-slate-400 line-through">₹{lineOriginalTotal.toLocaleString('en-IN')}</span>
+                                                        <span className="text-xs text-slate-400 line-through">₹{productOnly(lineOriginalTotal).toLocaleString('en-IN')}</span>
                                                     )}
-                                                    <span>Total Price = ₹{lineTotal.toLocaleString('en-IN')}</span>
+                                                    <span>Total Price = ₹{productOnly(lineTotal).toLocaleString('en-IN')}</span>
                                                     <button
                                                         type="button"
                                                         title="Remove item"
@@ -3424,7 +3441,13 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     </button>
                                                 </span>
                                             </div>
-                                            {product.selectedAddOns?.length > 0 && (
+                                            {addOnRows.map((ad, aIndex) => (
+                                                <div key={aIndex} className="flex items-start justify-between gap-4 pl-2 pr-8">
+                                                    <span className="min-w-0 break-words text-purple-700">+ {ad.name}{ad.gstAmount > 0 ? <span className="block text-[10px] font-semibold text-slate-500">(₹{ad.price.toLocaleString('en-IN')} + GST {lineGst.gstPercentage}% ₹{ad.gstAmount.toLocaleString('en-IN')})</span> : null}</span>
+                                                    <span className="shrink-0 font-semibold">Price = ₹{ad.amount.toLocaleString('en-IN')}</span>
+                                                </div>
+                                            ))}
+                                            {!isOfflineBooking && product.selectedAddOns?.length > 0 && (
                                                 <div className="flex flex-wrap gap-1 text-[10px] text-purple-700 pl-2">
                                                     {product.selectedAddOns.map((ad, aIndex) => (
                                                         <span key={aIndex} className="bg-purple-100/70 px-1.5 py-0.2 rounded">
@@ -3780,17 +3803,20 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             const totalCap = Number(imagePreview.product.tickets[0]?.capacity ?? 0);
                                                             const remainingCap = Math.max(0, totalCap - soldCount);
                                                             const isSoldOut = totalCap > 0 && remainingCap <= 0;
+                                                            // Same price as the booking API; no price filled -> booking is stopped.
+                                                            const ticketPrice = Number(imagePreview.product.tickets?.[0]?.salePrice || imagePreview.product.tickets?.[0]?.price || imagePreview.product.price) || 0;
+                                                            const noPrice = !(ticketPrice > 0);
 
                                                             return (
                                                                 <button
                                                                     type="button"
-                                                                    disabled={isSoldOut}
+                                                                    disabled={isSoldOut || noPrice}
                                                                     onClick={() => {
-                                                                        if (isSoldOut) return;
+                                                                        if (isSoldOut || noPrice) return;
                                                                         const venueObj = {
                                                                             _id: imagePreview.product._id,
                                                                             name: imagePreview.product.name || selectedSeller?.shopName || selectedSeller?.name,
-                                                                            price: Number(imagePreview.product.tickets?.[0]?.salePrice || imagePreview.product.tickets?.[0]?.price || modalPrice || 1000),
+                                                                            price: ticketPrice,
                                                                             sellerId: selectedSeller,
                                                                             tickets: imagePreview.product.tickets || [],
                                                                         };
@@ -3803,12 +3829,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                                             }
                                                                         });
                                                                     }}
-                                                                    className={`px-6 py-3 rounded-xl font-black uppercase tracking-wider text-xs flex items-center gap-2 transition-all shadow-md active:scale-95 ${isSoldOut
+                                                                    className={`px-6 py-3 rounded-xl font-black uppercase tracking-wider text-xs flex items-center gap-2 transition-all shadow-md active:scale-95 ${isSoldOut || noPrice
                                                                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                                                                         : 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white hover:from-purple-700 hover:to-indigo-700 shadow-purple-200'
                                                                         }`}
                                                                 >
-                                                                    {isSoldOut ? 'Sold Out' : '🎟️ Book Tickets'}
+                                                                    {isSoldOut ? 'Sold Out' : noPrice ? 'Price not available' : '🎟️ Book Tickets'}
                                                                 </button>
                                                             );
                                                         })() : isItemAdded ? (

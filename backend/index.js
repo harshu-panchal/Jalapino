@@ -188,6 +188,15 @@ function createApp() {
     }),
   );
 
+  // Razorpay webhook (offline booking payment links) needs raw body too
+  app.use(
+    "/api/payments/webhook/razorpay",
+    express.raw({
+      type: "application/json",
+      limit: process.env.PAYMENT_WEBHOOK_MAX_PAYLOAD || "1mb",
+    }),
+  );
+
   app.use(express.json({ limit: process.env.API_JSON_LIMIT || "1mb" }));
   app.use(express.urlencoded({ limit: process.env.API_URLENCODED_LIMIT || "1mb", extended: true }));
 

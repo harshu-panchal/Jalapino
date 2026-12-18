@@ -129,7 +129,10 @@ export const createBooking = async (req, res) => {
     }
 
     // 3. Calculate Total Price with Adult / Child Differentiation
-    const adultPricePerMember = Number(venue.tickets?.[0]?.salePrice || venue.tickets?.[0]?.price || venue.price || 1000);
+    const adultPricePerMember = Number(venue.tickets?.[0]?.salePrice || venue.tickets?.[0]?.price || venue.price) || 0;
+    if (!(adultPricePerMember > 0)) {
+      return handleResponse(res, 400, 'Price not available for this ticket. Please contact the seller.');
+    }
     let totalTicketAmount = 0;
 
     for (const m of members) {
