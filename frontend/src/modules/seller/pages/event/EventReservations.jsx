@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { sellerEventApi } from '../../services/sellerEventApi';
 import CircularProgress from '@mui/material/CircularProgress';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -9,6 +9,7 @@ import axiosInstance from '@core/api/axios';
 import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
 import { downloadEventBill } from '@/shared/utils/eventBillPdf';
+import { openBookingForUpdate } from '../../../customer/pages/events/OfflineQuotationList';
 
 // One date / time format on this screen: "20 Nov 2026" and "10:30 AM".
 const formatResDate = (value) => {
@@ -191,6 +192,7 @@ const getEventStartIST = (res) => {
 
 const EventReservations = () => {
     const { user: sellerUser } = useAuth();
+    const navigate = useNavigate();
     const [reservations, setReservations] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [selectedRes, setSelectedRes] = useState(null);
@@ -349,36 +351,23 @@ const EventReservations = () => {
         return adv > 0 && adv < total ? 'advance' : undefined;
     };
 
-    // Offline booking only: product quantity Edit in the popup (date, time and rates stay the same).
-    const [qtyEdit, setQtyEdit] = useState(null); // { [lineId]: quantity }
-    const [qtySaving, setQtySaving] = useState(false);
-    useEffect(() => { setQtyEdit(null); }, [selectedRes?._id, modalOpen]);
-    const canEditQty = (r) => r?.bookingSource === 'OFFLINE' && r.status === 'confirmed' && !['CANCELLED', 'COMPLETED'].includes(r.overallStatus);
-    const changeQty = (line, value) => {
-        const min = Math.min(Number(line.quantity) || 1, Math.max(1, Number(line.selectedVariant?.minimum) || 0));
-        const max = Number(line.selectedVariant?.maximum) > 0 ? Math.max(Number(line.quantity) || 1, Number(line.selectedVariant.maximum)) : Infinity;
-        setQtyEdit(prev => ({ ...prev, [line._id]: Math.min(max, Math.max(min, value)) }));
-    };
-    const handleSaveQty = async (confirmReturn = false) => {
-        const quantities = (selectedRes.selectedProducts || []).filter(p => qtyEdit[p._id] !== undefined && qtyEdit[p._id] !== (p.quantity || 1)).map(p => ({ lineId: p._id, quantity: qtyEdit[p._id] }));
-        if (quantities.length === 0) { setQtyEdit(null); return; }
-        setQtySaving(true);
+    // Offline booking only: "Update Bill" opens this booking on the offline event checkout, until it is marked as completed.
+    const canUpdateBill = (r) => r?.bookingSource === 'OFFLINE' && r.status === 'confirmed' && !['CANCELLED', 'COMPLETED'].includes(r.overallStatus);
+    const [updateLoading, setUpdateLoading] = useState(false);
+    const handleUpdateBill = async () => {
+        if (updateLoading) return;
+        setUpdateLoading(true);
         try {
-            const { _id, ...patch } = (await sellerEventApi.updateOfflineQuantities(selectedRes._id, quantities, confirmReturn))?.result || {};
-            setReservations(prev => prev.map(r => r._id === _id ? { ...r, ...patch } : r));
-            setSelectedRes(prev => (prev?._id === _id ? { ...prev, ...patch } : prev));
-            setQtyEdit(null);
+            const checkout = await openBookingForUpdate(selectedRes._id, sellerUser);
+            navigate('/seller/offline-booking/checkout', { state: checkout });
         } catch (error) {
-            // New total is less than received: the seller confirms the amount to return, then it is saved.
-            if (error?.response?.status === 409 && !confirmReturn) {
-                if (window.confirm(error.response.data?.message)) await handleSaveQty(true);
-                return;
-            }
-            alert(error?.response?.data?.message || 'Failed to update the quantity');
-        } finally {
-            setQtySaving(false);
+            alert(error?.response?.data?.message || error.message || 'Could not open the booking');
+            setUpdateLoading(false);
         }
     };
+    // Offline booking: "Mark as Completed" is confirmed with the code 1234.
+    const [completeId, setCompleteId] = useState(null);
+    const [completeCode, setCompleteCode] = useState('');
 
     // Offline booking: bill PDF with the latest payment and quantities from the DB.
     const [billLoadingId, setBillLoadingId] = useState(null);
@@ -959,18 +948,12 @@ const EventReservations = () => {
                             <div className="mb-6 bg-slate-50 rounded-2xl p-4 border border-slate-200">
                                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 pb-1 border-b border-slate-200 flex items-center justify-between gap-2">
                                     <span>🛍️ Selected Items ({selectedRes.selectedProducts.length})</span>
-                                    {canEditQty(selectedRes) && !qtyEdit && (
-                                        <button type="button" onClick={() => setQtyEdit({})} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold normal-case tracking-normal text-amber-700">Edit</button>
+                                    {canUpdateBill(selectedRes) && (
+                                        <button type="button" onClick={handleUpdateBill} disabled={updateLoading} className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold normal-case tracking-normal text-amber-700 disabled:opacity-50">{updateLoading ? 'Opening…' : 'Update Bill'}</button>
                                     )}
                                 </h3>
                                 <div className="space-y-2">
-                                    {selectedRes.selectedProducts.map((line) => {
-                                        // Quantity being edited (offline booking): the amount of this product follows it.
-                                        const q = qtyEdit?.[line._id];
-                                        if (q === undefined) return line;
-                                        const base = (line.price || line.unitPrice || 0) * q + (line.selectedAddOns || []).reduce((s, a) => s + (Number(a.price) || 0), 0);
-                                        return { ...line, quantity: q, gstAmount: line.gstType === 'exclusive' ? Math.round(base * (Number(line.gstPercentage) || 0)) / 100 : line.gstAmount };
-                                    }).map((p, pIdx) => (
+                                    {selectedRes.selectedProducts.map((p, pIdx) => (
                                         <div key={pIdx} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs">
                                             <div className="flex justify-between font-bold text-slate-800">
                                                 <span>{p.productName || 'Product'} {p.selectedVariant?.name ? `(${p.selectedVariant.name})` : ''} × {p.quantity || 1}</span>
@@ -979,14 +962,6 @@ const EventReservations = () => {
                                             <div className="text-[10px] font-semibold text-slate-500 pl-1 mt-0.5">
                                                 ({p.quantity || 1} × ₹{Number(p.price || p.unitPrice || 0).toLocaleString('en-IN')})
                                             </div>
-                                            {qtyEdit && (
-                                                <div className="my-1.5 flex items-center gap-2 pl-1">
-                                                    <span className="text-[10px] font-bold uppercase text-slate-400">Quantity</span>
-                                                    <button type="button" aria-label="Decrease quantity" disabled={qtySaving} onClick={() => changeQty(selectedRes.selectedProducts[pIdx], (p.quantity || 1) - 1)} className="h-8 w-8 rounded-lg border border-slate-300 bg-white text-base font-black text-slate-700 disabled:opacity-50">−</button>
-                                                    <span className="min-w-[2rem] text-center text-sm font-black text-slate-800">{p.quantity || 1}</span>
-                                                    <button type="button" aria-label="Increase quantity" disabled={qtySaving} onClick={() => changeQty(selectedRes.selectedProducts[pIdx], (p.quantity || 1) + 1)} className="h-8 w-8 rounded-lg border border-slate-300 bg-white text-base font-black text-slate-700 disabled:opacity-50">+</button>
-                                                </div>
-                                            )}
                                             {Number(p.gstPercentage) > 0 && (
                                                 <div className="text-[10px] font-semibold text-slate-500 pl-1 mt-0.5">
                                                     {p.gstType === 'exclusive' ? `+ GST ${p.gstPercentage}% (Exclude): ₹${Number(p.gstAmount || 0).toLocaleString('en-IN')}` : `GST ${p.gstPercentage}% (Include in price)`}
@@ -1014,12 +989,6 @@ const EventReservations = () => {
                                         </div>
                                     ))}
                                 </div>
-                                {qtyEdit && (
-                                    <div className="mt-3 grid grid-cols-2 gap-2">
-                                        <button type="button" onClick={() => setQtyEdit(null)} disabled={qtySaving} className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-700 disabled:opacity-50">Cancel</button>
-                                        <button type="button" onClick={() => handleSaveQty()} disabled={qtySaving} className="rounded-xl bg-emerald-600 py-2 text-xs font-bold text-white disabled:opacity-50">{qtySaving ? 'Saving…' : 'Save'}</button>
-                                    </div>
-                                )}
                             </div>
                         )}
 
@@ -1165,7 +1134,10 @@ const EventReservations = () => {
                                 return (
                                     <div className="w-full flex flex-col gap-1">
                                         <button
-                                            onClick={() => { handleStatusUpdate(selectedRes._id, 'completed'); setModalOpen(false); }}
+                                            onClick={() => {
+                                                if (selectedRes.bookingSource === 'OFFLINE') { setCompleteCode(''); setCompleteId(selectedRes._id); return; }
+                                                handleStatusUpdate(selectedRes._id, 'completed'); setModalOpen(false);
+                                            }}
                                             disabled={actionLoading || notEndedYet}
                                             className="px-5 py-2.5 sm:py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors w-full disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm"
                                         >
@@ -1182,6 +1154,22 @@ const EventReservations = () => {
                         </div>
                     </div>
                 )}
+            </Dialog>
+
+            {/* Offline booking: Mark as Completed confirmation */}
+            <Dialog open={Boolean(completeId)} onClose={() => setCompleteId(null)} fullWidth maxWidth="xs" PaperProps={{ sx: { borderRadius: '1rem' } }}>
+                <div className="space-y-3 p-5">
+                    <h3 className="text-base font-bold text-slate-800">Are you sure you want to mark this as completed?</h3>
+                    <p className="text-xs text-slate-500">After this, the bill can not be updated.</p>
+                    <label className="block text-xs font-semibold text-slate-600">Enter OTP <b>1234</b> to confirm.
+                        <input type="text" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus value={completeCode} onChange={(e) => setCompleteCode(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="● ● ● ●" className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg font-bold tracking-[0.5em] text-slate-800 outline-none focus:border-blue-500" />
+                    </label>
+                    {completeCode.length === 4 && completeCode !== '1234' && <p className="text-xs font-bold text-rose-600">Incorrect OTP. Please enter 1234.</p>}
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button type="button" onClick={() => setCompleteId(null)} className="rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700">Cancel</button>
+                        <button type="button" disabled={completeCode !== '1234' || actionLoading} onClick={() => { handleStatusUpdate(completeId, 'completed'); setCompleteId(null); setModalOpen(false); }} className="rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white disabled:opacity-50">Yes</button>
+                    </div>
+                </div>
             </Dialog>
         </div>
     );

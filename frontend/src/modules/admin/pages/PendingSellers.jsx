@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import { adminApi } from '../services/adminApi';
 import { adminEventConfigApi } from '../services/adminEventConfigApi';
 import { PermissionToggle } from '../components/PermissionToggle';
+import { SELLER_PLAN_NAMES } from '@/shared/utils/sellerPlans';
 import { resolveSocketBaseUrl } from '@core/api/resolveApiBaseUrl';
 
 const getNormalizedDocUrl = (url) => {
@@ -63,6 +64,7 @@ const PendingSellers = () => {
         bookingMode: 'online',
         udharPaymentEnabled: false,
         mixPaymentEnabled: false,
+        subscriptionPlans: [],
         eventDetailsEnabled: false,
         primaryContactEnabled: true,
         coupleContactEnabled: true,
@@ -143,6 +145,7 @@ const PendingSellers = () => {
                         bookingMode: s.bookingMode || 'online',
                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
                         mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                        subscriptionPlans: s.subscriptionPlans || [],
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         primaryContactEnabled: s.primaryContactEnabled ?? true,
                         coupleContactEnabled: s.coupleContactEnabled ?? true,
@@ -342,6 +345,7 @@ const PendingSellers = () => {
                         bookingMode: s.bookingMode || 'online',
                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
                         mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                        subscriptionPlans: s.subscriptionPlans || [],
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
                         accountRefundEnabled: s.accountRefundEnabled ?? false,
@@ -703,6 +707,7 @@ const PendingSellers = () => {
                                                     bookingMode: s.bookingMode || 'online',
                                                     udharPaymentEnabled: s.udharPaymentEnabled ?? false,
                                                     mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                                                    subscriptionPlans: s.subscriptionPlans || [],
                                                     eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                     sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
                                                     accountRefundEnabled: s.accountRefundEnabled ?? false,
@@ -802,6 +807,7 @@ const PendingSellers = () => {
                                                         bookingMode: s.bookingMode || 'online',
                                                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
                                                         mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                                                        subscriptionPlans: s.subscriptionPlans || [],
                                                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
                                                         accountRefundEnabled: s.accountRefundEnabled ?? false,
@@ -1110,6 +1116,37 @@ const PendingSellers = () => {
                                                         >
                                                             {label}
                                                         </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            {/* Subscription Plans shown in this seller's panel (saved to DB right away) */}
+                                            <div className="bg-slate-50 rounded-xl p-5 border border-slate-100">
+                                                <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Subscription Plans</h5>
+                                                <p className="text-[10px] text-slate-500 font-medium mt-1 mb-3">Choose which plans this seller can see and purchase.</p>
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                    {SELLER_PLAN_NAMES.map(name => (
+                                                        <PermissionToggle
+                                                            key={name}
+                                                            label={name}
+                                                            description={`Show ${name} plan to this seller`}
+                                                            checked={(permissions.subscriptionPlans || []).includes(name)}
+                                                            activeColor="bg-violet-600" hoverColor="group-hover:text-violet-700"
+                                                            onChange={async (e) => {
+                                                                const checked = e.target.checked;
+                                                                const prevPlans = permissions.subscriptionPlans || [];
+                                                                const nextPlans = SELLER_PLAN_NAMES.filter(n => (n === name ? checked : prevPlans.includes(n)));
+                                                                setPermissions(prev => ({ ...prev, subscriptionPlans: nextPlans }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { subscriptionPlans: nextPlans });
+                                                                    toast.success('Subscription plans updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, subscriptionPlans: nextPlans } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update subscription plans');
+                                                                    setPermissions(prev => ({ ...prev, subscriptionPlans: prevPlans }));
+                                                                }
+                                                            }}
+                                                        />
                                                     ))}
                                                 </div>
                                             </div>

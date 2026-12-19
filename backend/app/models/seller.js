@@ -212,6 +212,8 @@ const sellerSchema = new mongoose.Schema(
     udharPaymentEnabled: { type: Boolean, default: false },
     // Admin: Mix payment (part cash + part online) - offline booking checkout, and online bookings only after COMPLETED.
     mixPaymentEnabled: { type: Boolean, default: false },
+    // Admin: subscription plans (names) this seller can see and purchase in the seller panel.
+    subscriptionPlans: [{ type: String, enum: ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond'] }],
     // Seller GST number, entered by the seller in Profile.
     gstNumber: { type: String, trim: true, default: '' },
     retailEnabled: { type: Boolean, default: false },

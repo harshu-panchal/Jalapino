@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import adminUsersApi from '../services/api/usersApi';
 import { adminEventConfigApi } from '../services/adminEventConfigApi';
 import { PermissionToggle } from '../components/PermissionToggle';
+import { SELLER_PLAN_NAMES } from '@/shared/utils/sellerPlans';
 import Card from '@shared/components/ui/Card';
 import Badge from '@shared/components/ui/Badge';
 import {
@@ -121,6 +122,7 @@ const SellerDetail = () => {
                 bookingMode: data.bookingMode || 'online',
                 udharPaymentEnabled: data.udharPaymentEnabled ?? false,
                 mixPaymentEnabled: data.mixPaymentEnabled ?? false,
+                subscriptionPlans: data.subscriptionPlans || [],
                 eventDetailsEnabled: data.eventDetailsEnabled ?? false,
                 primaryContactEnabled: data.primaryContactEnabled ?? true,
                 coupleContactEnabled: data.coupleContactEnabled ?? true,
@@ -309,6 +311,7 @@ const SellerDetail = () => {
                 bookingMode: seller.bookingMode || 'online',
                 udharPaymentEnabled: Boolean(seller.udharPaymentEnabled),
                 mixPaymentEnabled: Boolean(seller.mixPaymentEnabled),
+                subscriptionPlans: seller.subscriptionPlans || [],
                 isShopActive: seller.isShopActive,
                 shopTimingsEnabled: seller.shopTimingsEnabled,
                 shopHolidaysEnabled: seller.shopHolidaysEnabled,
@@ -896,6 +899,28 @@ const SellerDetail = () => {
                                                             >
                                                                 {label}
                                                             </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
+
+                                                {/* Subscription Plans shown in this seller's panel (saved on Update) */}
+                                                <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 col-span-1 md:col-span-2">
+                                                    <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Subscription Plans</h5>
+                                                    <p className="text-[10px] text-slate-500 font-medium mt-1 mb-3">Choose which plans this seller can see and purchase. Click Update to apply.</p>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                        {SELLER_PLAN_NAMES.map(name => (
+                                                            <PermissionToggle
+                                                                key={name}
+                                                                label={name}
+                                                                description={`Show ${name} plan to this seller`}
+                                                                checked={(seller.subscriptionPlans || []).includes(name)}
+                                                                disabled={!isEditMode}
+                                                                activeColor="bg-violet-600" hoverColor="group-hover:text-violet-700"
+                                                                onChange={(e) => {
+                                                                    const checked = e.target.checked;
+                                                                    setSeller(prev => ({ ...prev, subscriptionPlans: SELLER_PLAN_NAMES.filter(n => (n === name ? checked : (prev.subscriptionPlans || []).includes(n))) }));
+                                                                }}
+                                                            />
                                                         ))}
                                                     </div>
                                                 </div>

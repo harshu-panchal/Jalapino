@@ -44,6 +44,7 @@ const BookingManagement = React.lazy(() => import("../pages/BookingManagement"))
 const SellerVisitManagement = React.lazy(() => import("../pages/SellerVisitManagement"));
 const QRScannerView = React.lazy(() => import("../pages/QRScannerView"));
 const VideoSubscriptions = React.lazy(() => import("../pages/VideoSubscriptions"));
+const SubscriptionPlans = React.lazy(() => import("../pages/SubscriptionPlans"));
 
 // Event Seller Pages
 const EventDashboard = React.lazy(() => import("../pages/event/EventDashboard"));
@@ -95,6 +96,7 @@ const navItems = [
   { label: "Video Plans", path: "/seller/video-subscriptions", icon: HiOutlineVideoCamera },
   { label: "Physical Visits", path: "/seller/visit-requests", icon: HiOutlineCalendar },
   { label: "Ticket Scanner", path: "/seller/scanner", icon: HiOutlineClipboardDocumentList },
+  { label: "Subscription", path: "/seller/subscription", icon: HiOutlineCreditCard },
   { label: "Profile", path: "/seller/profile", icon: HiOutlineUser },
 ];
 
@@ -113,6 +115,7 @@ const eventNavItems = [
   { label: "Video Plans", path: "/seller/video-subscriptions", icon: HiOutlineVideoCamera },
   { label: "Physical Visits", path: "/seller/visit-requests", icon: HiOutlineCalendar },
   { label: "Ticket Scanner", path: "/seller/scanner", icon: HiOutlineClipboardDocumentList },
+  { label: "Subscription", path: "/seller/subscription", icon: HiOutlineCreditCard },
   { label: "Profile", path: "/seller/profile", icon: HiOutlineUser },
 ];
 
@@ -201,6 +204,11 @@ const SellerRoutes = () => {
 
   if (user?.videoUploadEnabled !== true) {
     activeNavItems = activeNavItems.filter(item => !['Video Plans'].includes(item.label));
+  }
+
+  // Subscription: only when the admin turned a plan ON for this seller, or the seller already purchased one.
+  if (!(user?.subscriptionPlans?.length > 0) && !user?.hasSubscriptionPurchase) {
+    activeNavItems = activeNavItems.filter(item => !['Subscription'].includes(item.label));
   }
 
   if (user?.bookingSlotsEnabled !== true) {
@@ -295,6 +303,7 @@ const SellerRoutes = () => {
           <Route path="/live" element={<LiveStream />} />
         )}
         <Route path="/video-subscriptions" element={<VideoSubscriptions />} />
+        <Route path="/subscription" element={<SubscriptionPlans />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/privacy-policy" element={<PrivacyPolicy />} />
         <Route path="*" element={<Navigate to="/" replace />} />

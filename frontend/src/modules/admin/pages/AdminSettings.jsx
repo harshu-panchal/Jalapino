@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Card from '@shared/components/ui/Card';
 import {
     Save,
@@ -27,7 +28,120 @@ import {
 import { cn } from '@/lib/utils';
 import { useToast } from '@shared/components/ui/Toast';
 import { adminApi } from '../services/adminApi';
+import { SELLER_PLAN_NAMES, SELLER_PLAN_DURATIONS, getPlanDurationLabel } from '@/shared/utils/sellerPlans';
 import { useSettings } from '@core/context/SettingsContext';
+
+// Seller subscription plans: plan name + duration + price, add / edit / delete (saved to the DB right away).
+const SellerPlansManager = () => {
+    const { showToast } = useToast();
+    const emptyForm = { id: null, name: '', duration: '', price: '' };
+    const [plans, setPlans] = useState([]);
+    const [form, setForm] = useState(emptyForm);
+    const [saving, setSaving] = useState(false);
+    const [deletePlan, setDeletePlan] = useState(null);
+
+    const fetchPlans = async () => {
+        try {
+            setPlans(await adminApi.getSellerPlans());
+        } catch (error) {
+            showToast(error.response?.data?.message || 'Failed to load plans', 'error');
+        }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { fetchPlans(); }, []);
+
+    const handleSavePlan = async () => {
+        if (!(Number(form.price) >= 1)) { showToast('Please enter a valid plan price', 'error'); return; }
+        setSaving(true);
+        try {
+            await adminApi.saveSellerPlan(form.id, { name: form.name, duration: form.duration, price: Number(form.price) });
+            showToast(form.id ? 'Plan updated' : 'Plan added', 'success');
+            setForm(emptyForm);
+            await fetchPlans();
+        } catch (error) {
+            showToast(error.response?.data?.message || 'Failed to save the plan', 'error');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const handleDeletePlan = async () => {
+        setSaving(true);
+        try {
+            await adminApi.deleteSellerPlan(deletePlan._id);
+            showToast('Plan deleted', 'success');
+            if (form.id === deletePlan._id) setForm(emptyForm);
+            setDeletePlan(null);
+            await fetchPlans();
+        } catch (error) {
+            showToast(error.response?.data?.message || 'Failed to delete the plan', 'error');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const fieldClass = "w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-700";
+
+    return (
+        <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6 md:items-end">
+                <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Plan Name</label>
+                    <select value={form.name} onChange={(e) => setForm(prev => ({ ...prev, name: e.target.value }))} className={fieldClass}>
+                        <option value="">-- Select Plan --</option>
+                        {SELLER_PLAN_NAMES.map(name => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                </div>
+                <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Duration</label>
+                    <select value={form.duration} onChange={(e) => setForm(prev => ({ ...prev, duration: e.target.value }))} className={fieldClass}>
+                        <option value="">-- Select Duration --</option>
+                        {SELLER_PLAN_DURATIONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                </div>
+                {form.name && form.duration && (
+                    <div className="space-y-2">
+                        <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Plan Price (₹)</label>
+                        <input type="number" min="1" step="0.01" inputMode="decimal" value={form.price} onChange={(e) => setForm(prev => ({ ...prev, price: e.target.value }))} placeholder="Enter plan price" className={fieldClass} />
+                    </div>
+                )}
+            </div>
+            {((form.name && form.duration) || form.id) && (
+                <div className="flex flex-wrap gap-3">
+                    <button type="button" onClick={handleSavePlan} disabled={saving || !form.name || !form.duration} className="rounded-xl bg-black px-6 py-3 text-xs font-bold uppercase tracking-wider text-white disabled:opacity-60">{saving ? 'Saving...' : form.id ? 'Update Plan' : 'Add Plan'}</button>
+                    <button type="button" onClick={() => setForm(emptyForm)} disabled={saving} className="rounded-xl border border-slate-200 bg-white px-6 py-3 text-xs font-bold uppercase tracking-wider text-slate-600">Cancel</button>
+                </div>
+            )}
+            <div className="divide-y divide-slate-100 rounded-2xl border border-slate-100 bg-white">
+                {plans.length === 0 ? (
+                    <p className="p-5 text-center text-sm text-slate-500">No plans added yet.</p>
+                ) : plans.map(plan => (
+                    <div key={plan._id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-800">{plan.name} <span className="font-medium text-slate-500">({getPlanDurationLabel(plan.duration)})</span></p>
+                            <p className="text-sm font-bold text-slate-900">₹{Number(plan.price).toLocaleString('en-IN')}</p>
+                        </div>
+                        <div className="flex shrink-0 gap-2">
+                            <button type="button" onClick={() => setForm({ id: plan._id, name: plan.name, duration: plan.duration, price: String(plan.price) })} className="flex-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-700 sm:flex-none">Edit</button>
+                            <button type="button" onClick={() => setDeletePlan(plan)} className="flex-1 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 sm:flex-none">Delete</button>
+                        </div>
+                    </div>
+                ))}
+            </div>
+            {deletePlan && createPortal(
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+                    <div role="dialog" aria-modal="true" className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+                        <h3 className="text-base font-bold text-slate-800">Delete this plan?</h3>
+                        <p className="text-sm text-slate-600">{deletePlan.name} ({getPlanDurationLabel(deletePlan.duration)}) - ₹{Number(deletePlan.price).toLocaleString('en-IN')} will be removed. Sellers who already purchased it keep their plan.</p>
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                            <button type="button" onClick={() => setDeletePlan(null)} disabled={saving} className="rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700">Cancel</button>
+                            <button type="button" onClick={handleDeletePlan} disabled={saving} className="rounded-xl bg-rose-600 py-2.5 text-sm font-bold text-white disabled:opacity-60">{saving ? 'Deleting...' : 'Yes, Delete'}</button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
+        </div>
+    );
+};
 
 const AdminSettings = () => {
     const normalizeProductApprovalConfig = (raw) => {
@@ -193,8 +307,6 @@ const AdminSettings = () => {
     const handleAiControlChange = (field, value) => handleNestedControlChange('aiControl', field, value);
     const handleNotificationControlToggle = (field) => handleNestedControlToggle('notificationControl', field);
     const handleNotificationControlChange = (field, value) => handleNestedControlChange('notificationControl', field, value);
-    const handleSubscriptionControlToggle = (field) => handleNestedControlToggle('subscriptionControl', field);
-    const handleSubscriptionControlChange = (field, value) => handleNestedControlChange('subscriptionControl', field, value);
     const handleSecurityControlToggle = (field) => handleNestedControlToggle('securityControl', field);
     const handleSecurityControlChange = (field, value) => handleNestedControlChange('securityControl', field, value);
     const handleAnalyticsControlToggle = (field) => handleNestedControlToggle('analyticsControl', field);
@@ -729,42 +841,8 @@ const AdminSettings = () => {
                                     Subscription Configuration Engine
                                 </h2>
                             </div>
-                            <div className="p-8 space-y-8">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                                    <div className="space-y-2">
-                                        <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Basic Plan Price (₹)</label>
-                                        <input
-                                            type="number"
-                                            value={settings.subscriptionControl?.basicPlanPrice || 0}
-                                            onChange={(e) => handleSubscriptionControlChange('basicPlanPrice', Number(e.target.value))}
-                                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-700"
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Premium Plan Price (₹)</label>
-                                        <input
-                                            type="number"
-                                            value={settings.subscriptionControl?.premiumPlanPrice || 0}
-                                            onChange={(e) => handleSubscriptionControlChange('premiumPlanPrice', Number(e.target.value))}
-                                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-700"
-                                        />
-                                    </div>
-                                </div>
-                                <div className="p-5 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between">
-                                    <div>
-                                        <h3 className="text-sm font-bold text-slate-800 mb-1">Free Plan Enabled</h3>
-                                        <p className="text-xs text-slate-500">Allow sellers to use the free plan with limited features.</p>
-                                    </div>
-                                    <button
-                                        onClick={() => handleSubscriptionControlToggle('freePlanEnabled')}
-                                        className={cn(
-                                            "w-12 h-6 rounded-full transition-colors relative",
-                                            settings.subscriptionControl?.freePlanEnabled ? "bg-emerald-500" : "bg-slate-300"
-                                        )}
-                                    >
-                                        <div className={cn("w-5 h-5 bg-white rounded-full absolute top-0.5 transition-transform", settings.subscriptionControl?.freePlanEnabled ? "translate-x-6" : "translate-x-0.5")} />
-                                    </button>
-                                </div>
+                            <div className="p-4 sm:p-8 space-y-8">
+                                <SellerPlansManager />
                             </div>
                         </Card>
                     )}

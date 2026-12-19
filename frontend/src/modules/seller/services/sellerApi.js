@@ -97,6 +97,11 @@ export const sellerApi = {
     getVenueAvailability: (params) => axiosInstance.get('/venues/availability', { params }),
     setVenueAvailability: (data) => axiosInstance.post('/venues/availability', data),
 
+    // Subscription plans (turned ON by the admin for this seller)
+    getSubscriptionPlans: () => axiosInstance.get('/seller/subscription-plans'),
+    createSubscriptionPlanOrder: (data) => axiosInstance.post('/seller/subscription-plans/order', data),
+    verifySubscriptionPlanPayment: (data) => axiosInstance.post('/seller/subscription-plans/verify', data),
+
     // Video Subscriptions & Uploads
     getVideoPlans: () => axiosInstance.get('/product-videos/plans'),
     createSubscriptionOrder: (data) => axiosInstance.post('/product-videos/subscribe/create-order', data),

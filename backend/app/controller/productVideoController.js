@@ -6,7 +6,7 @@ import Razorpay from "razorpay";
 import crypto from "crypto";
 import fs from "fs";
 
-const getRazorpay = () => new Razorpay({
+export const getRazorpay = () => new Razorpay({
     key_id: process.env.RAZORPAY_KEY_ID,
     key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
@@ -20,7 +20,7 @@ const getPriceForCycle = (plan, billingCycle) => {
 
 // Helper: verify a Razorpay payment really succeeded for this order and amount.
 // Returns null when OK, or an error message string.
-const verifyRazorpayPayment = async ({ razorpay_order_id, razorpay_payment_id, razorpay_signature, expectedAmountPaise }) => {
+export const verifyRazorpayPayment = async ({ razorpay_order_id, razorpay_payment_id, razorpay_signature, expectedAmountPaise }) => {
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
         return "Payment details missing. Please complete the online payment.";
     }

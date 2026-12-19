@@ -11,6 +11,7 @@ import {
 import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer, listOfflineQuotations, getOfflineQuotation, saveOfflineQuotation } from "../controller/sellerController.js";
 import { getSellerStats, getSellerEarnings } from "../controller/sellerStatsController.js";
 import { createOfflineEventBooking, createOfflineRazorpayOrder, cancelOfflineEventBooking, getOfflineBookingPayment, getOfflineBookingBill, updateOfflineBookingQuantities, createOfflinePaymentLink, getOfflinePaymentLinkStatus, cancelOfflinePaymentLink } from "../controller/eventBookingController.js";
+import { getMySellerPlans, createSellerPlanOrder, verifySellerPlanPayment } from "../controller/sellerPlanController.js";
 import { getSellerWalletSummaryController } from "../controller/adminFinanceController.js";
 import { saveFcmToken } from "../modules/notifications/notification.controller.js";
 import { verifyToken, allowRoles } from "../middleware/authMiddleware.js";
@@ -64,6 +65,10 @@ router.put(
     reuploadSellerDocuments
 );
 
+// Subscription plans turned ON by the admin for this seller.
+router.get("/subscription-plans", verifyToken, allowRoles("seller"), getMySellerPlans);
+router.post("/subscription-plans/order", verifyToken, allowRoles("seller"), createSellerPlanOrder);
+router.post("/subscription-plans/verify", verifyToken, allowRoles("seller"), verifySellerPlanPayment);
 // Offline Booking: walk-in customers of this seller (search by mobile, save on View Details).
 router.get("/offline-customers", verifyToken, allowRoles("seller"), searchOfflineCustomers);
 router.post("/offline-customers", verifyToken, allowRoles("seller"), saveOfflineCustomer);

@@ -263,6 +263,7 @@ export const updateSellerDetails = async (req, res) => {
     if (['online', 'offline', 'both'].includes(req.body.bookingMode)) updateData.bookingMode = req.body.bookingMode;
     if (req.body.udharPaymentEnabled !== undefined) updateData.udharPaymentEnabled = req.body.udharPaymentEnabled === true || req.body.udharPaymentEnabled === 'true';
     if (req.body.mixPaymentEnabled !== undefined) updateData.mixPaymentEnabled = req.body.mixPaymentEnabled === true || req.body.mixPaymentEnabled === 'true';
+    if (Array.isArray(req.body.subscriptionPlans)) updateData.subscriptionPlans = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond'].filter(name => req.body.subscriptionPlans.includes(name));
     if (eventDetailsEnabled !== undefined) updateData.eventDetailsEnabled = eventDetailsEnabled;
     if (req.body.functionLocationEnabled !== undefined) updateData.functionLocationEnabled = req.body.functionLocationEnabled;
     if (req.body.sellerLocationEnabled !== undefined) updateData.sellerLocationEnabled = req.body.sellerLocationEnabled;

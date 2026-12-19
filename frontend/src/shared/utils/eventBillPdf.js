@@ -358,7 +358,7 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
         if (sellerCopy) {
             const balance = r2(total - paid);
             if (balance > 0) sumRow('Balance Amount', money(balance), true);
-            if (balance > 0 && hasEventType && seller.advanceBookingEnabled && Number(booking.advancePaymentPercentage) > 0) sumRow(`Advance Token (${Number(booking.advancePaymentPercentage)}%)`, money(advance));
+            if (balance > 0 && !(paid > 0) && hasEventType && seller.advanceBookingEnabled && Number(booking.advancePaymentPercentage) > 0) sumRow(`Advance Token (${Number(booking.advancePaymentPercentage)}%)`, money(advance));
         } else if (booking.overallStatus !== 'CANCELLED') sumRow('Balance Due', money(Math.max(0, total - paid)), true);
         yr += 4;
         doc.setFont('helvetica', 'bold'); doc.setFontSize(10);

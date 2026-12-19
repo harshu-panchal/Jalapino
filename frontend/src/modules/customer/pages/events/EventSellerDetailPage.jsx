@@ -19,6 +19,7 @@ import { customerApi } from '../../services/customerApi';
 import { toast } from 'sonner';
 import { ArrowLeft, Heart, ShoppingBag, Clock, Search, Star, MessageSquare } from 'lucide-react';
 import { getColorName } from '@/shared/utils/colorName';
+import { readBookingEdit } from './OfflineQuotationList';
 import CustomizationRequestsList from '../../components/events/CustomizationRequestsList';
 
 const resolveProductImageUrl = (path) => (
@@ -155,6 +156,10 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const isOfflineBooking = Boolean(currentState.offlineMode);
     // Walk-in customer details are entered above (Plan My Event offline header).
     const offlineCustomer = currentState.offlineCustomer || {};
+    // Offline booking opened to update a saved booking: the "Update" button below View Details.
+    const [isBookingUpdate] = useState(() => isOfflineBooking && Boolean(readBookingEdit()?._id));
+    // Its advance is already received: the "Advance Payment" box in the Plan Summary is not shown.
+    const [isAdvanceReceived] = useState(() => isBookingUpdate && Object.values(readBookingEdit()?.paid || {}).some(v => Number(v) > 0));
     // Offline Booking Mode OFF: event type/date/time + event details boxes are hidden, so their checks are skipped.
     const offlineEventDetailsOff = isOfflineBooking && Boolean(currentState.offlineEventDetailsOff);
 
@@ -494,7 +499,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     // When the selected date is today, hide only slots whose start time is
     // inside the live advance-booking window. Future dates keep all slots.
     const bookableSellerTimeSlots = React.useMemo(() => {
-        if (!activeDate || !selectedSeller?.advanceBookingBufferEnabled || !(Number(selectedSeller.advanceBookingBuffer) > 0)) {
+        if (isBookingUpdate || !activeDate || !selectedSeller?.advanceBookingBufferEnabled || !(Number(selectedSeller.advanceBookingBuffer) > 0)) {
             return sellerTimeSlots;
         }
         if (activeDate > formatLocalDate(advanceBookingCutoff)) return sellerTimeSlots;
@@ -506,7 +511,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             slotAt.setHours(Math.floor(checkMinutes / 60), checkMinutes % 60, 0, 0);
             return slotAt.getTime() >= advanceBookingCutoff.getTime();
         });
-    }, [activeDate, advanceBookingCutoff, selectedSeller?.advanceBookingBuffer, selectedSeller?.advanceBookingBufferEnabled, sellerTimeSlots, getBufferCheckMinutes]);
+    }, [isBookingUpdate, activeDate, advanceBookingCutoff, selectedSeller?.advanceBookingBuffer, selectedSeller?.advanceBookingBufferEnabled, sellerTimeSlots, getBufferCheckMinutes]);
 
     // Ensure the current booking type is valid for active permissions, else fallback to defaultBookingType
     const effectiveBookingType = (
@@ -1462,7 +1467,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
         }
     };
 
-    const handleProceed = () => {
+    // skipNotice: "Update" of a saved offline booking works also after the advance booking notice time is over.
+    const handleProceed = (skipNotice = false) => {
         const bookedVariant = selectedProducts.find(product => isVariantBooked(product, product.selectedVariant || product.variants?.[0]));
         if (bookedVariant) {
             toast.error(getVariantUnavailableMessage(bookedVariant, bookedVariant.selectedVariant || bookedVariant.variants?.[0]));
@@ -1541,11 +1547,11 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             toast.error(`Shop is closed on ${activeDate}. Please select another date.`);
             return;
         }
-        if (activeDate && minBookingDate && activeDate < minBookingDate) {
+        if (!skipNotice && activeDate && minBookingDate && activeDate < minBookingDate) {
             toast.error(`Event date must be on or after ${minBookingDate} due to seller's advance booking notice.`);
             return;
         }
-        if (activeDate && resolvedTime && selectedSeller?.advanceBookingBufferEnabled && Number(selectedSeller.advanceBookingBuffer) > 0) {
+        if (!skipNotice && activeDate && resolvedTime && selectedSeller?.advanceBookingBufferEnabled && Number(selectedSeller.advanceBookingBuffer) > 0) {
             const startMinutes = getBufferCheckMinutes(resolvedTime);
             if (startMinutes !== null) {
                 const selectedStart = new Date(`${activeDate}T00:00:00`);
@@ -1883,7 +1889,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         <span className="text-xs font-black text-red-600 bg-red-100 px-2.5 py-1 rounded-xl">
                                             🚫 Shop Closed / Holiday on {activeDate}
                                         </span>
-                                    ) : activeDate && minBookingDate && activeDate < minBookingDate ? (
+                                    ) : activeDate && minBookingDate && activeDate < minBookingDate ? !isBookingUpdate && (
                                         <span className="text-xs font-black text-red-600 bg-red-100 px-2.5 py-1 rounded-xl">
                                             ⚠️ Not Available for {activeDate} (Earliest: {minBookingDate})
                                         </span>
@@ -3468,7 +3474,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     </span>
                                 </div>
                                 <p className="text-right text-[10px] font-medium text-slate-400 -mt-1">Inclusive of all taxes</p>
-                                {!offlineEventDetailsOff && selectedSeller?.advanceBookingEnabled && Number(selectedSeller?.advancePaymentPercentage) > 0 && selectedProductsSubtotal > 0 && (
+                                {!offlineEventDetailsOff && !isAdvanceReceived && selectedSeller?.advanceBookingEnabled && Number(selectedSeller?.advancePaymentPercentage) > 0 && selectedProductsSubtotal > 0 && (
                                     <div className="flex justify-between items-center bg-purple-100/60 p-2.5 rounded-xl border border-purple-200 mt-2">
                                         <div className="flex flex-col">
                                             <span className="font-black text-purple-900 text-xs">Advance Payment</span>
@@ -3486,10 +3492,18 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                         <div className="mt-4 flex flex-col gap-3">
                             <button
                                 type="button"
-                                onClick={handleProceed}
+                                onClick={() => handleProceed()}
                                 className="w-full py-3.5 bg-gradient-to-r from-pink-500 to-purple-500 text-white font-extrabold rounded-xl hover:opacity-90 transition-all text-[13px] tracking-wide shadow-md">
                                 View Details
                             </button>
+                            {isBookingUpdate && (
+                                <button
+                                    type="button"
+                                    onClick={() => handleProceed(true)}
+                                    className="w-full py-3.5 bg-emerald-600 text-white font-extrabold rounded-xl hover:opacity-90 transition-all text-[13px] tracking-wide shadow-md">
+                                    Update
+                                </button>
+                            )}
                         </div>
                     </div>
                     {imagePreview && (

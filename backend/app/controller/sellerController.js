@@ -241,6 +241,14 @@ export const getSellerProfile = async (req, res) => {
       }
     }
 
+    // Purchased subscription plan: the Subscription menu stays, also if the admin turns the plan OFF later.
+    try {
+      const SellerPlanPurchase = (await import('../models/sellerPlanPurchase.js')).default;
+      seller.hasSubscriptionPurchase = Boolean(await SellerPlanPurchase.exists({ sellerId: seller._id, status: 'paid' }));
+    } catch (err) {
+      console.error("Subscription purchase check failed:", err.message);
+    }
+
     // GST: sales in last 12 months (from DB) and whether the certificate is required now.
     try {
       const { getSellerTwelveMonthTurnover, hasGstCertificate, GST_TURNOVER_LIMIT } = await import("../jobs/documentExpiryNotificationJob.js");

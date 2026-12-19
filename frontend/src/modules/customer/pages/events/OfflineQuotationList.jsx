@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import axiosInstance from '@core/api/axios';
+import { eventConfigApi } from '../../services/eventConfigApi';
 
 // Offline booking: the quotation being edited (from the Offline Quotation list) -> same number is updated.
 export const OFFLINE_QUOTATION_REF_KEY = 'jalapino_offline_quotation_ref';
@@ -20,6 +21,99 @@ export const toProductsDraft = (products) => (Array.isArray(products) ? products
     .map(({ _id, quantity, selectedColors = [], selectedVariant, price, salePrice, selectedAddOns = [] }) => ({
         productId: _id, quantity: Number(quantity) || 1, selectedColors, selectedVariant, price, salePrice, selectedAddOns,
     }));
+
+// "Update Bill" (Event Reservations): a saved offline booking from the DB in the same format the offline checkout keeps.
+export const getBookingUpdateDraft = (booking, seller, eventTypes = []) => {
+    const bill = booking.offlineBill || {};
+    const productsById = new Map((booking.editProducts || []).map(p => [String(p._id), p]));
+    const itemRates = {};
+    const selectedProducts = (booking.selectedProducts || []).map((line) => {
+        const product = productsById.get(String(line.productId)) || { _id: String(line.productId), name: line.productName, price: line.price, gstType: line.gstType };
+        const variant = line.selectedVariant || undefined;
+        const liveVariant = variant ? (product.variants || []).find(v => (v.sku || v.name) === (variant.sku || variant.name)) : product.variants?.[0];
+        // Price changed after the booking: the booked rate stays on the bill.
+        const rate = Number(line.price) || 0;
+        const rateOf = (v) => {
+            const price = Number(v?.price ?? product.price) || 0;
+            const sale = Number(v?.salePrice ?? product.salePrice) || 0;
+            return sale > 0 && sale < price ? sale : price;
+        };
+        if (rateOf(variant || liveVariant) !== rate || rateOf(liveVariant) !== rate) itemRates[`${product._id}|${variant?.sku || variant?.name || ''}`] = { rate };
+        return {
+            ...product,
+            quantity: Number(line.quantity) || 1,
+            selectedColors: line.selectedColors || [],
+            ...(variant ? { selectedVariant: variant } : {}),
+            selectedAddOns: (line.selectedAddOns || []).map(({ name, price, isFixed }) => ({ name, price, ...(isFixed ? { isFixed } : {}) })),
+        };
+    });
+    const detailsOff = booking.eventType === 'Offline Booking'; // saved with Booking Mode OFF
+    const eventInfo = booking.eventInfo || {};
+    const multipleEvents = detailsOff ? [] : (booking.multipleEvents || []).map(({ id, typeId, typeName, date, time, remarks }) => ({ id, typeId, typeName, date, time, remarks }));
+    const date = detailsOff || !booking.eventDate ? '' : new Date(booking.eventDate).toISOString().slice(0, 10);
+    const time = detailsOff ? '' : (booking.eventTime || '');
+    const eventType = detailsOff ? '' : (booking.eventType || '');
+    const type = eventTypes.find(t => t.name === eventType);
+    const remarks = detailsOff ? '' : (booking.remarks || '');
+    const location = (eventInfo.serviceLocationType === 'seller' ? eventInfo.sellerLocation : eventInfo.functionLocation) || eventInfo.functionLocation || eventInfo.sellerLocation || '';
+    const category = booking.services?.[0]?.category;
+    const roundOff = Number(bill.roundOff) || 0;
+    const customer = bill.customer || {};
+    return {
+        checkout: {
+            eventData: { eventType, date, time, remarks, multipleEvents, guestCount: booking.guestCount || 1, location, lat: eventInfo.lat, lng: eventInfo.lng, eventInfo },
+            preferences: {},
+            selectedCategories: [category ? String(category._id || category) : ''],
+            selectedSeller: seller,
+            selectedShop: booking.selectedShop?.uniqueCode || booking.selectedShop?.shopNo ? booking.selectedShop : null,
+            selectedProducts,
+            offlineMode: true,
+            offlineEventDetailsOff: detailsOff,
+            offlineCustomer: { name: customer.name || '', mobile: customer.mobile || '', address: customer.address || '' },
+            offlineEditView: {
+                selectedType: type ? (type.value || type._id) : eventType,
+                filterDate: multipleEvents.length > 0 ? '' : date, filterEndDate: '', filterTime: multipleEvents.length > 0 ? '' : time,
+                filterMultipleDates: multipleEvents, filterRemarks: remarks, eventInfo,
+            },
+        },
+        bill: {
+            charges: (bill.charges || []).map((c, i) => ({ id: i + 1, name: c.name, amount: String(c.amount), gst: Number(c.gst) || 0 })),
+            discount: { type: bill.discount?.type === 'amount' ? 'amount' : 'percent', value: Number(bill.discount?.value) > 0 ? String(bill.discount.value) : '' },
+            roundOff: { sign: roundOff < 0 ? -1 : 1, value: roundOff ? String(Math.abs(roundOff)) : '' },
+            tcs: { on: Number(bill.tcs?.percent) > 0, percent: Number(bill.tcs?.percent) > 0 ? String(bill.tcs.percent) : '' },
+            remarks: bill.remarks || '',
+            itemRates,
+        },
+        edit: {
+            _id: booking._id, bookingId: booking.bookingId, createdAt: booking.createdAt,
+            total: Number(booking.totalAmount) || 0,
+            balance: Math.max(0, Math.round(((Number(booking.totalAmount) || 0) - (Number(booking.amountPaid) || 0)) * 100) / 100),
+            paid: booking.editPaid,
+            razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean),
+        },
+    };
+};
+// Keeps the booking for the offline checkout / offline booking page; returns the checkout state to open.
+export const openBookingForUpdate = async (bookingId, sellerProfile) => {
+    const [billRes, types, sellersRes] = await Promise.all([
+        axiosInstance.get(`/seller/offline-bookings/${bookingId}/bill`, { params: { edit: '1' } }),
+        eventConfigApi.getEventTypes().catch(() => []),
+        // Same seller record as the offline booking page.
+        axiosInstance.get('/events/sellers/search', { params: { q: sellerProfile?.shopName || sellerProfile?.name || '', offline: '1' } }).catch(() => null),
+    ]);
+    const booking = billRes?.data?.result;
+    if (!booking?._id || !booking.editPaid) throw new Error('Could not open the booking');
+    const sellerId = String(sellerProfile?._id || sellerProfile?.id || '');
+    const sellers = Array.isArray(sellersRes?.data?.result) ? sellersRes.data.result : [];
+    const seller = sellers.find(s => String(s._id) === sellerId) || { ...sellerProfile, _id: sellerId };
+    const draft = getBookingUpdateDraft(booking, seller, Array.isArray(types) ? types : []);
+    sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(draft.checkout));
+    sessionStorage.setItem('jalapino_offline_quotation_bill', JSON.stringify(draft.bill));
+    sessionStorage.setItem(`jalapino_offline_event_products_${sellerId}`, JSON.stringify(toProductsDraft(draft.checkout.selectedProducts)));
+    sessionStorage.setItem(OFFLINE_BOOKING_EDIT_KEY, JSON.stringify(draft.edit));
+    sessionStorage.removeItem(OFFLINE_QUOTATION_REF_KEY); // a saved booking is opened, not a quotation
+    return draft.checkout;
+};
 
 const fmt2 = (v) => (Math.round((Number(v) || 0) * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 

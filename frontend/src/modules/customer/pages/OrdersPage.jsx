@@ -970,6 +970,10 @@ const OrdersPage = () => {
                                     ) : null}
                                 </div>
                                 <div className="flex flex-col items-end gap-1 shrink-0">
+                                    {/* Booking made by the seller with Offline Booking */}
+                                    {booking.bookingSource === 'OFFLINE' && (
+                                        <span className="inline-flex items-center rounded-full border border-orange-200 bg-orange-100 px-2.5 py-1 text-[10px] font-bold uppercase text-orange-700">Offline</span>
+                                    )}
                                     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase shrink-0 ${booking.overallStatus === 'CANCELLED' ? 'bg-rose-50 text-rose-700 border-rose-100' : 'bg-purple-50 text-purple-700 border-purple-100'}`}>
                                         {booking.overallStatus === 'CANCELLED' && (booking.services || []).some(s => s?.sellerNotes === 'Payment not done within the booking buffer time. Please book again.')
                                             ? 'REJECTED'
@@ -1326,7 +1330,7 @@ const OrdersPage = () => {
                                 </div>
                             )}
 
-                            {booking.overallStatus !== 'CANCELLED' && booking.overallStatus !== 'PAYMENT_PENDING' && (
+                            {booking.overallStatus !== 'CANCELLED' && booking.overallStatus !== 'PAYMENT_PENDING' && (booking.bookingSource !== 'OFFLINE' || booking.overallStatus === 'COMPLETED') && (
                                 <div className="flex gap-2 border-t border-slate-100 pt-3 flex-wrap">
                                     {booking.paymentStatus === 'ADVANCE_PAID' && booking.overallStatus === 'COMPLETED' && sellersAllow(booking, 'acceptsRazorpay') && (
                                         <button 
@@ -1413,6 +1417,9 @@ const OrdersPage = () => {
                                             )}
                                         </div>
                                     )}
+                                    {/* Offline booking is changed only by the seller: no Edit / Cancel / Help here */}
+                                    {booking.bookingSource !== 'OFFLINE' && (
+                                    <>
                                     <button 
                                         onClick={() => handleEditClick(booking)}
                                         className="flex-1 flex items-center justify-center gap-1 py-2 text-xs font-semibold text-purple-600 bg-purple-50 rounded-lg hover:bg-purple-100 transition-colors"
@@ -1434,6 +1441,8 @@ const OrdersPage = () => {
                                     >
                                         <AlertCircle size={14} /> Help
                                     </button>
+                                    </>
+                                    )}
                                 </div>
                             )}
                         </div>
