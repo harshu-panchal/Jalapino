@@ -11,6 +11,7 @@ import axiosInstance from '@core/api/axios';
 import { useSettings } from '@core/context/SettingsContext';
 import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
+import { addProductCoverPages } from '@/shared/utils/eventBillPdf';
 import OfflineQuotationList, { OFFLINE_QUOTATION_REF_KEY, OFFLINE_BOOKING_EDIT_KEY, readQuotationRef, readBookingEdit, toProductsDraft } from './OfflineQuotationList';
 
 const CHECKOUT_STATE_KEY = 'jalapino_plan_event_checkout';
@@ -244,7 +245,9 @@ const EventCheckoutPage = () => {
     const billPaidFull = billReceivedBefore > 0 && billGrandTotal <= billReceivedBefore;
     const billIsAdvance = advanceAllowed && !(billReceivedBefore > 0) && Boolean(billUdhar.on && billUdhar.advance);
     const billIsKeep = billPaidFull || Boolean(bookingEdit?.paid && billUdhar.on && billUdhar.keep);
-    const billUdharOn = billIsAdvance || billIsKeep || ((udharAllowed || Boolean(savedBooking)) && billUdhar.on && !billUdhar.advance && !billUdhar.keep);
+    // Update Bill of a booking with a balance: "Custom" (part of the balance now) or "Balance Amount" (full balance now).
+    const billBalanceUpdate = !savedBooking && Boolean(bookingEdit?.paid) && billReceivedBefore > 0 && billGrandTotal > billReceivedBefore;
+    const billUdharOn = billIsAdvance || billIsKeep || ((udharAllowed || Boolean(savedBooking) || billBalanceUpdate) && billUdhar.on && !billUdhar.advance && !billUdhar.keep);
     const billReceived = !billUdharOn ? billGrandTotal
         : Math.min(billGrandTotal, billIsAdvance ? billAdvance : (billIsKeep ? billReceivedBefore : round2(toNum(billUdhar.received))));
     const billUdharAmount = billUdharOn ? round2(billGrandTotal - billReceived) : 0;
@@ -456,7 +459,7 @@ const EventCheckoutPage = () => {
             const res = await axiosInstance.post('/seller/offline-bookings', getBookingBody(billOnlineDue > 0 ? rzpPaid : null));
             const booking = res?.data?.result;
             if (!booking?._id) throw new Error('Could not save the booking');
-            const savedRef = { _id: booking._id, bookingId: booking.bookingId, createdAt: booking.createdAt, total: Number(booking.totalAmount) || 0, balance: Number(booking.offlineBill?.balance) || 0, paid: { cash: Number(booking.offlineBill?.cash) || 0, upi: Number(booking.offlineBill?.upi) || 0, online: Number(booking.offlineBill?.online) || 0 }, razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean) };
+            const savedRef = { _id: booking._id, bookingId: booking.bookingId, createdAt: booking.createdAt, total: Number(booking.totalAmount) || 0, balance: Number(booking.offlineBill?.balance) || 0, paid: { cash: Number(booking.offlineBill?.cash) || 0, upi: Number(booking.offlineBill?.upi) || 0, online: Number(booking.offlineBill?.online) || 0 }, razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean), lastPaidAt: booking.offlineBill?.lastPaidAt || null };
             setSavedBooking(savedRef);
             setPayLink(null);
             try {
@@ -530,10 +533,10 @@ const EventCheckoutPage = () => {
 
     // Generate Bill: the invoice opens on this page with Edit / Cancel on the left.
     const [invoice, setInvoice] = useState(null); // { url, fileName }
-    // Full / balance payment in Cash / UPI is confirmed with the code 1234 before the booking is saved.
+    // Any payment in Cash (COD) / Physical Payment (advance, part or full) is confirmed with the code 1234 before the booking is saved.
     const [payConfirm, setPayConfirm] = useState(null); // 'generate' | 'download' | 'print'
     const [payConfirmCode, setPayConfirmCode] = useState('');
-    const needsPayConfirm = isOfflineBooking && !savedBooking && billBalance <= 0 && billPayNow > 0 && !(billOnlineDue > 0);
+    const needsPayConfirm = isOfflineBooking && !savedBooking && billPayNow > 0 && !(billOnlineDue > 0);
     const [cancelOpen, setCancelOpen] = useState(false);
     const [cancelReason, setCancelReason] = useState('');
     const [cancelling, setCancelling] = useState(false);
@@ -562,10 +565,10 @@ const EventCheckoutPage = () => {
             if (!live?.paid || live.overallStatus === 'CANCELLED' || Math.abs(Number(live.totalAmount) - billGrandTotal) > 0.01) return saved;
             const completed = live.overallStatus === 'COMPLETED'; // no more Edit
             const same = completed === Boolean(saved.completed) && ['cash', 'upi', 'online'].every(k => round2(live.paid[k]) === round2(saved.paid?.[k]))
-                && (live.razorpayRefs || []).join() === (saved.razorpayRefs || []).join();
+                && (live.razorpayRefs || []).join() === (saved.razorpayRefs || []).join() && String(live.lastPaidAt || '') === String(saved.lastPaidAt || '');
             if (same) return saved;
             const received = round2(live.paid.cash + live.paid.upi + live.paid.online);
-            const next = { ...saved, completed, balance: round2(Math.max(0, billGrandTotal - received)), paid: live.paid, razorpayRefs: live.razorpayRefs || [] };
+            const next = { ...saved, completed, balance: round2(Math.max(0, billGrandTotal - received)), paid: live.paid, razorpayRefs: live.razorpayRefs || [], lastPaidAt: live.lastPaidAt || null };
             const udhar = received < billGrandTotal ? { on: true, received: String(received) } : { on: false, received: '' };
             setSavedBooking(next);
             setBillUdhar(udhar);
@@ -636,6 +639,8 @@ const EventCheckoutPage = () => {
     const fmtDate = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || ''))
         ? new Date(`${String(v).slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
         : String(v || ''));
+    // Date & time of the last amount received (DB), e.g. 21/12/2026, 02:15 pm
+    const fmtDateTime = (v) => new Date(v).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
     // Invoice date = the day the bill was made (DB); it stays the same on a later download or edit.
     const getBillDateText = (saved) => (saved?.createdAt ? new Date(saved.createdAt) : new Date()).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
     // Amount in words (Indian system): rupees + paise
@@ -907,6 +912,7 @@ const EventCheckoutPage = () => {
                 if (splitPaid) paidRows.forEach(([, label, value]) => sumRow(label, money(value)));
                 const razorpayRefs = savedForBill?.razorpayRefs?.length ? savedForBill.razorpayRefs : [rzpPaid?.razorpay_payment_id].filter(Boolean);
                 razorpayRefs.forEach(ref => sumRow('Razorpay Ref', String(ref)));
+                if (savedForBill?.lastPaidAt && receivedNow > 0) sumRow('Payment Date & Time', fmtDateTime(savedForBill.lastPaidAt));
                 if (balanceNow > 0) sumRow('Balance Amount', money(balanceNow), true);
             }
             const advancePercent = Number(selectedSeller?.advancePaymentPercentage);
@@ -930,6 +936,11 @@ const EventCheckoutPage = () => {
                 doc.text(r, lx, yl); yl += r.length * 4.5;
             }
 
+            // Each product's main cover photo after the bill (quotation: only when Booking Mode is ON).
+            if (isOfflineBooking && (!isQuote || !offlineEventDetailsOff)) {
+                const missed = await addProductCoverPages(doc, selectedProducts.map(p => ({ key: String(p._id), name: p.name, url: p.mainImage })), { small: isQuote });
+                if (missed > 0) toast.info(`${missed} product photo(s) could not be added to the PDF.`);
+            }
             const fileName = `${isQuote ? 'Quotation' : 'Bill'}_${billNo}.pdf`;
             if (isQuote) {
                 // Generate Quotation: saved in the DB (Offline Quotation list: Download PDF / Print / Edit).
@@ -1478,12 +1489,12 @@ const EventCheckoutPage = () => {
                                 <div className="grid grid-cols-2 gap-3">
                                     {/* Bill generated: no quotation any more */}
                                     {!savedBooking && <button type="button" onClick={() => handleBill('quotation')} className="rounded-xl border border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Generate Quotation</button>}
-                                    <button type="button" onClick={() => (savedBooking ? handleBill('generate') : showBill())} className={`rounded-xl bg-indigo-700 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform ${savedBooking && !quotationGenerated ? 'col-span-2' : ''}`}>Generate Bill</button>
+                                    <button type="button" onClick={() => (savedBooking ? handleBill('generate') : showBill())} className={`rounded-xl bg-indigo-700 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform ${savedBooking && !quotationGenerated ? 'col-span-2' : ''}`}>{bookingEdit?._id ? 'Update Bill' : 'Generate Bill'}</button>
                                     {quotationGenerated && (
                                         <button type="button" onClick={openQuotationList} className="rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-sm font-bold text-amber-700 active:scale-95 transition-transform">Offline Quotation</button>
                                     )}
                                 </div>
-                                {!savedBooking && <p className="text-center text-[11px] font-semibold text-amber-700">{billPaidFull ? (billShown ? 'Bill is ready below. Click Save Booking to update it.' : 'Click Generate Bill first, then save the booking.') : billShown ? 'Bill is ready below. Take the payment to save the booking.' : 'Click Generate Bill first, then take the payment.'}</p>}
+                                {!savedBooking && <p className="text-center text-[11px] font-semibold text-amber-700">{billPaidFull ? (billShown ? 'Bill is ready below. Click Save Booking to update it.' : `Click ${bookingEdit?._id ? 'Update Bill' : 'Generate Bill'} first, then save the booking.`) : billShown ? 'Bill is ready below. Take the payment to save the booking.' : `Click ${bookingEdit?._id ? 'Update Bill' : 'Generate Bill'} first, then take the payment.`}</p>}
                                 </div>
                             )}
                         </div>
@@ -1499,6 +1510,13 @@ const EventCheckoutPage = () => {
                                     <div className="flex shrink-0 gap-2">
                                         {!savedBooking.completed && <button type="button" onClick={handleInvoiceEdit} disabled={cancelling} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 active:scale-95 transition-transform">Edit</button>}
                                         <button type="button" onClick={() => setCancelOpen(o => !o)} disabled={cancelling} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:scale-95 transition-transform">Cancel</button>
+                                    </div>
+                                )}
+                                {/* First Generate Bill (payment not taken yet): Edit = back to the offline booking page (all filled), Cancel = close this bill (nothing saved) */}
+                                {!savedBooking && !billLocked && !payLink && (
+                                    <div className="flex shrink-0 gap-2">
+                                        <button type="button" onClick={() => { persistOfflineDraft(); navigate(backPath); }} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 active:scale-95 transition-transform">Edit</button>
+                                        <button type="button" onClick={() => setBillReady(false)} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:scale-95 transition-transform">Cancel</button>
                                     </div>
                                 )}
                             </div>
@@ -1626,6 +1644,9 @@ const EventCheckoutPage = () => {
                                     {(savedBooking.razorpayRefs || []).map(ref => (
                                         <div key={ref} className="flex justify-between gap-3 pl-3 text-xs text-slate-500"><span className="shrink-0">Razorpay Ref</span><span className="break-all text-right">{ref}</span></div>
                                     ))}
+                                    {savedBooking.lastPaidAt && billReceived > 0 && (
+                                        <div className="flex justify-between gap-3 text-sm text-slate-600"><span>Payment Date & Time</span><span className="shrink-0 font-semibold text-slate-800">{fmtDateTime(savedBooking.lastPaidAt)}</span></div>
+                                    )}
                                     <div className="flex items-center justify-between gap-3">
                                         <span className={`font-bold ${billBalance > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>Balance Amount</span>
                                         <span className={`shrink-0 font-black ${billBalance > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>₹{fmt2(billBalance)}</span>
@@ -1678,8 +1699,8 @@ const EventCheckoutPage = () => {
                                 turned Udhar ON for this seller (DB). Mix Payment has its own switch below (admin ON). */}
                             <div className="-mx-5 space-y-2 border-y border-slate-100 px-5 py-3">
                                 <button type="button" onClick={() => setReceivedOpen(o => !o)} className="flex w-full items-center justify-between">
-                                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-700"><span className={`text-xs transition-transform ${receivedOpen ? '' : 'rotate-180'}`}>▲</span> {rzpPaid || billReceivedBefore > 0 ? 'Received Amount' : 'Amount to Receive'}</span>
-                                    <span className="text-sm font-bold text-slate-800">₹{fmt2(billReceived)}</span>
+                                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-700"><span className={`text-xs transition-transform ${receivedOpen ? '' : 'rotate-180'}`}>▲</span> {billBalanceUpdate ? 'To be Received Amount' : (rzpPaid || billReceivedBefore > 0 ? 'Received Amount' : 'Amount to Receive')}</span>
+                                    <span className="text-sm font-bold text-slate-800">₹{fmt2(billBalanceUpdate ? billPayNow : billReceived)}</span>
                                 </button>
                                 {receivedOpen && (
                                     <>
@@ -1689,9 +1710,18 @@ const EventCheckoutPage = () => {
                                             )}
                                             <div className="relative min-w-0 flex-1">
                                                 <span className="absolute left-0 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
+                                                {billBalanceUpdate ? (
+                                                    <input type="number" min="0" step="0.01" inputMode="decimal" value={billUdharOn && !billIsKeep ? (billUdhar.now ?? '') : billPayNow} onChange={(e) => setBillUdhar({ on: true, now: e.target.value, received: String(round2(billReceivedBefore + toNum(e.target.value))) })} placeholder="Enter amount" className="w-full border-b border-slate-300 bg-transparent py-1.5 pl-4 text-sm text-slate-800 outline-none focus:border-indigo-500" />
+                                                ) : (
                                                 <input type="number" min="0" step="0.01" inputMode="decimal" readOnly={!udharAllowed} value={billUdharOn && !billIsAdvance && !billIsKeep ? billUdhar.received : billReceived} onChange={(e) => setBillUdhar({ on: true, received: e.target.value })} className="w-full border-b border-slate-300 bg-transparent py-1.5 pl-4 text-sm text-slate-800 outline-none focus:border-indigo-500" />
+                                                )}
                                             </div>
-                                            {!billMixOn && (
+                                            {billBalanceUpdate ? (
+                                                <select value={!billUdharOn ? 'balance' : 'custom'} onChange={(e) => setBillUdhar(e.target.value === 'balance' ? { on: false, received: '' } : { on: true, now: '', received: String(billReceivedBefore) })} className="w-32 sm:w-40 border-b border-slate-300 bg-transparent py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500">
+                                                    <option value="custom">Custom</option>
+                                                    <option value="balance">Balance Amount</option>
+                                                </select>
+                                            ) : !billMixOn && (
                                                 <select value={billPayModeShown} onChange={(e) => setBillPayMode(e.target.value)} className="w-32 sm:w-40 border-b border-slate-300 bg-transparent py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500">
                                                     {billPayModes.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
                                                 </select>
@@ -1831,19 +1861,19 @@ const EventCheckoutPage = () => {
                     {/* Offline Quotation list (seller's saved quotations from the DB) */}
                     {isOfflineBooking && <OfflineQuotationList open={quotationListOpen} onClose={() => setQuotationListOpen(false)} />}
 
-                    {/* Full payment check before the booking is saved */}
+                    {/* Cash (COD) / Physical Payment check before the booking is saved */}
                     {payConfirm && needsPayConfirm && createPortal(
                         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4 md:left-72" data-lenis-prevent data-lenis-prevent-touch>
                             <div role="dialog" aria-modal="true" className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-                                <h3 className="text-base font-bold text-slate-800">Confirm {billReceivedBefore > 0 ? 'Balance' : 'Full'} Payment</h3>
-                                <p className="text-sm text-slate-700">{billReceivedBefore > 0 ? 'Balance' : 'Full'} payment of <b>₹{fmt2(billPayNow)}</b> received in <b>{billUpiDue > 0 && billPayNow - billUpiDue > 0 ? `Cash ₹${fmt2(billPayNow - billUpiDue)} + Physical Payment ₹${fmt2(billUpiDue)}` : (billUpiDue > 0 ? 'Physical Payment' : 'Cash')}</b>?</p>
+                                <h3 className="text-base font-bold text-slate-800">Are you sure to pay by {billUpiDue > 0 && billPayNow - billUpiDue > 0 ? 'Cash (COD) + Physical Payment' : (billUpiDue > 0 ? 'Physical Payment' : 'Cash (COD)')}?</h3>
+                                <p className="text-sm text-slate-700">Payment of <b>₹{fmt2(billPayNow)}</b> received in <b>{billUpiDue > 0 && billPayNow - billUpiDue > 0 ? `Cash ₹${fmt2(billPayNow - billUpiDue)} + Physical Payment ₹${fmt2(billUpiDue)}` : (billUpiDue > 0 ? 'Physical Payment' : 'Cash')}</b>.{billBalance > 0 ? <> Balance after this payment: <b>₹{fmt2(billBalance)}</b>.</> : ''}</p>
                                 <label className="block text-xs font-semibold text-slate-600">Enter OTP <b>1234</b> to confirm this payment.
                                     <input type="text" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus value={payConfirmCode} onChange={(e) => setPayConfirmCode(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="● ● ● ●" className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg font-bold tracking-[0.5em] text-slate-800 outline-none focus:border-indigo-500" />
                                 </label>
                                 {payConfirmCode.length === 4 && payConfirmCode !== '1234' && <p className="text-xs font-bold text-rose-600">Incorrect OTP. Please enter 1234.</p>}
                                 <div className="grid grid-cols-2 gap-2 pt-1">
-                                    <button type="button" onClick={() => setPayConfirm(null)} className="rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700 active:scale-95 transition-transform">Go Back</button>
-                                    <button type="button" disabled={payConfirmCode !== '1234'} onClick={() => { const mode = payConfirm; setPayConfirm(null); handleBill(mode, null, true); }} className="rounded-xl bg-indigo-700 py-2.5 text-sm font-bold text-white active:scale-95 transition-transform disabled:opacity-50">Yes, Save Bill</button>
+                                    <button type="button" onClick={() => setPayConfirm(null)} className="rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700 active:scale-95 transition-transform">Cancel</button>
+                                    <button type="button" disabled={payConfirmCode !== '1234'} onClick={() => { const mode = payConfirm; setPayConfirm(null); handleBill(mode, null, true); }} className="rounded-xl bg-indigo-700 py-2.5 text-sm font-bold text-white active:scale-95 transition-transform disabled:opacity-50">Yes</button>
                                 </div>
                             </div>
                         </div>,

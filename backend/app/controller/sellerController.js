@@ -679,7 +679,9 @@ export const listOfflineQuotations = async (req, res) => {
       .select("quotationNo customerName mobile address amount eventType bookingDate notes billGenerated createdAt updatedAt")
       .sort({ createdAt: -1 })
       .limit(500)
-      .lean();
+      .lean()
+      // Same mobile number: only its latest quotation is shown (one row per customer number).
+      .then((list) => { const seen = new Set(); return list.filter((item) => { const key = String(item.mobile || "").trim() || String(item._id); if (seen.has(key)) return false; seen.add(key); return true; }); });
     // Quotations saved before these columns existed: read them from their saved details.
     const older = quotations.filter((item) => item.eventType === undefined);
     if (older.length > 0) {

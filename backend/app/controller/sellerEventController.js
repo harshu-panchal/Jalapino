@@ -504,6 +504,11 @@ export const confirmCODPayment = async (req, res) => {
             // Same rule as when the bill is made: only Physical Payment = PHYSICAL, otherwise COD.
             booking.paymentMode = offlineUpi > 0 && Math.abs(offlineUpi - Number(booking.amountPaid)) < 0.01 ? 'PHYSICAL' : 'COD';
         }
+        // Offline booking: date & time of this amount received (bill / PDF).
+        if (booking.bookingSource === 'OFFLINE' && booking.offlineBill && codPart > 0) {
+            booking.offlineBill = { ...booking.offlineBill, lastPaidAt: new Date() };
+            booking.markModified('offlineBill');
+        }
         if (!booking.refundBaseEventDate) {
             booking.refundBaseEventDate = booking.eventDate;
             booking.refundBaseEventTime = booking.eventTime;

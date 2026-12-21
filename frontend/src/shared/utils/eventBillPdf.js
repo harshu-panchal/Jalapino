@@ -1,4 +1,56 @@
 import { toast } from 'sonner';
+import { resolveImageUrl } from '@/core/utils/imageUtils';
+
+// Bill / quotation PDF: each product's main cover photo (DB), once per product, on pages after the bill.
+// small: lighter photos (quotation PDF is saved in the DB). Returns how many photos could not be added.
+export const addProductCoverPages = async (doc, items = [], { small = false } = {}) => {
+    const seen = new Set();
+    const list = items.filter(it => it?.url && !seen.has(it.key || it.url) && seen.add(it.key || it.url));
+    if (!list.length) return 0;
+    const maxSide = small ? 800 : 1200;
+    const quality = small ? 0.6 : 0.75;
+    const load = (path) => new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const timer = setTimeout(() => resolve(null), 15000);
+        img.onload = () => {
+            clearTimeout(timer);
+            try {
+                const s = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(img.naturalWidth * s));
+                c.height = Math.max(1, Math.round(img.naturalHeight * s));
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+                ctx.drawImage(img, 0, 0, c.width, c.height);
+                resolve({ data: c.toDataURL('image/jpeg', quality), w: c.width, h: c.height });
+            } catch { resolve(null); } // photo server does not allow it
+        };
+        img.onerror = () => { clearTimeout(timer); resolve(null); };
+        img.src = String(path).startsWith('data:') ? path : resolveImageUrl(path);
+    });
+    const loaded = await Promise.all(list.map(async it => ({ ...it, img: await load(it.url) })));
+    const W = doc.internal.pageSize.getWidth();
+    const H = doc.internal.pageSize.getHeight();
+    const M = 14;
+    let total = 0;
+    let missed = 0;
+    loaded.forEach((it) => {
+        // Quotation: the saved PDF must stay small enough for the server.
+        if (!it.img || (small && total + it.img.data.length > 600000)) { missed += 1; return; }
+        total += it.img.data.length;
+        doc.addPage();
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(0, 0, 0);
+        const title = doc.splitTextToSize(String(it.name || 'Product'), W - M * 2);
+        doc.text(title, M, 18);
+        const top = 18 + title.length * 6;
+        const r = Math.min((W - M * 2) / it.img.w, (H - top - 14) / it.img.h);
+        const w = it.img.w * r;
+        const h = it.img.h * r;
+        doc.addImage(it.img.data, 'JPEG', (W - w) / 2, top, w, h);
+    });
+    return missed;
+};
 
 // "Your Event Details" as [label, value] rows, ONLY for fields the customer filled
 // (same rows as the Plan Summary and Checkout).
@@ -350,6 +402,8 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             sumRow(paidRows.length > 1 ? 'Received' : `Received (${paidRows[0][0]})`, money(paid));
             if (paidRows.length > 1) paidRows.forEach(([, label, value]) => sumRow(label, money(value)));
             if (sellerCopy) (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean).forEach(id => sumRow('Razorpay Ref', String(id)));
+            // Date & time of the last amount received (DB, from the seller's bill API)
+            if (booking.lastPaidAt) sumRow('Payment Date & Time', new Date(booking.lastPaidAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }));
         } else {
             sumRow('Payment Mode', String(booking.paymentMode || 'ONLINE'));
             sumRow('Payment Status', String(booking.paymentStatus || 'PENDING'));
@@ -404,6 +458,10 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             doc.text('This is a computer-generated bill and does not need a signature.', W / 2, y, { align: 'center' });
         }
 
+        // Seller's offline bill: each product's main cover photo (same as the bill made on the offline checkout).
+        if (sellerCopy && booking.offlineBill) {
+            await addProductCoverPages(doc, (booking.selectedProducts || []).map(l => ({ key: String(l.productId), name: l.productName, url: booking.productImages?.[String(l.productId)] })));
+        }
         doc.save(`Bill_${booking.bookingId || booking._id}.pdf`);
         toast.success('Bill downloaded');
     } catch (error) {

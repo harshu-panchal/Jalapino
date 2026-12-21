@@ -1723,6 +1723,15 @@ export const getOfflineUpiPart = (booking) => {
         : Math.min(withSeller, offRound2(booking.offlineBill?.upi));
 };
 
+// Date & time of the last amount received (DB): Cash / Physical Payment in offlineBill.lastPaidAt, Razorpay in razorpayPayments.paidAt.
+// Older bookings saved before this: the booking date.
+export const getOfflineLastPaidAt = (booking) => {
+    if (!(Number(booking?.amountPaid) > 0)) return null;
+    const times = [booking.offlineBill?.lastPaidAt, ...(booking.razorpayPayments || []).map(p => p.paidAt)]
+        .map(v => (v ? new Date(v).getTime() : 0)).filter(t => t > 0);
+    return times.length ? new Date(Math.max(...times)) : (booking.createdAt || null);
+};
+
 // What is received now for an offline booking, mode wise.
 const getOfflinePaidParts = (booking) => {
     const received = offRound2(booking.amountPaid);
@@ -1737,7 +1746,7 @@ export const getOfflineBookingPayment = async (req, res) => {
         const sellerId = req.user.id || req.user._id;
         const booking = mongoose.Types.ObjectId.isValid(req.params.id)
             ? await EventBooking.findOne({ _id: req.params.id, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
-                .select('totalAmount amountPaid codAmountCollected offlineBill razorpayPayments paymentMode physicalPaymentRef paymentStatus overallStatus').lean()
+                .select('totalAmount amountPaid codAmountCollected offlineBill razorpayPayments paymentMode physicalPaymentRef paymentStatus overallStatus createdAt').lean()
             : null;
         if (!booking) return handleResponse(res, 404, 'Booking not found');
         return handleResponse(res, 200, 'Booking payment', {
@@ -1745,6 +1754,7 @@ export const getOfflineBookingPayment = async (req, res) => {
             paid: getOfflinePaidParts(booking),
             razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean),
             overallStatus: booking.overallStatus,
+            lastPaidAt: getOfflineLastPaidAt(booking),
         });
     } catch (error) {
         console.error('Offline booking payment fetch error:', error);
@@ -1772,6 +1782,10 @@ export const getOfflineBookingBill = async (req, res) => {
                 .lean();
             booking.editPaid = getOfflinePaidParts(booking);
         }
+        booking.lastPaidAt = getOfflineLastPaidAt(booking); // bill PDF: date & time of the last amount received
+        // Bill PDF: each product's main cover photo (DB)
+        booking.productImages = Object.fromEntries((await Product.find({ _id: { $in: (booking.selectedProducts || []).map(l => l.productId).filter(Boolean) } })
+            .select('mainImage').lean()).filter(p => p.mainImage).map(p => [String(p._id), p.mainImage]));
         return handleResponse(res, 200, 'Booking bill', booking);
     } catch (error) {
         console.error('Offline booking bill fetch error:', error);
@@ -2158,7 +2172,8 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
             if (Math.abs(received - offRound2(payment.received)) > 0.01) return handleResponse(res, 400, `Advance amount is now ₹${received}. Please refresh the page and try again.`);
         } else if (editing && payment.keep) {
             received = Math.min(grandTotal, receivedBefore); // no new payment with this edit
-        } else if (seller.udharPaymentEnabled && payment.udhar) {
+        } else if ((seller.udharPaymentEnabled || (editing && receivedBefore > 0)) && payment.udhar) {
+            // Udhar (admin ON), or Update Bill of a booking already paid in part: "Custom" = part of the balance now.
             received = Math.min(grandTotal, offRound2(offPositive(payment.received)));
         }
         // Advance is compulsory (seller's advance ON), as in online booking. Not when Booking Mode is OFF (no advance there).
@@ -2289,6 +2304,8 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
                 grandTotal, received, cash, upi, online,
                 balance: offRound2(grandTotal - received),
                 payMode: isMix ? 'Mix' : mode,
+                // Date & time of the last amount received (a new amount now = now; otherwise as it was).
+                ...(received > receivedBefore ? { lastPaidAt: new Date() } : (editing?.offlineBill?.lastPaidAt ? { lastPaidAt: editing.offlineBill.lastPaidAt } : {})),
                 // New total less than received: the extra is returned to the customer by the seller.
                 ...(Number(editing?.offlineBill?.returned) > 0 || receivedBefore > grandTotal ? { returned: offRound2((Number(editing?.offlineBill?.returned) || 0) + Math.max(0, receivedBefore - grandTotal)) } : {}),
             },

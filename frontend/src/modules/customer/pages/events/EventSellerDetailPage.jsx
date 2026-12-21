@@ -1946,16 +1946,18 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                             <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">📅 Booking Date</label>
                                             <input
                                                 type="date"
+                                                disabled={isBookingUpdate}
                                                 value={multiInputDate}
                                                 onChange={e => setMultiInputDate(e.target.value)}
                                                 min={minBookingDate}
-                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </div>
                                         <div className="flex flex-col gap-1 min-w-[130px]">
                                             <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">🕐 Booking Time Slot</label>
                                             <input
                                                 type="time"
+                                                disabled={isBookingUpdate}
                                                 value={multiInputTime}
                                                 min={shopHours?.min}
                                                 max={shopHours?.max}
@@ -1966,7 +1968,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                     }
                                                     setMultiInputTime(e.target.value);
                                                 }}
-                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </div>
                                         <div className="flex flex-col gap-1 flex-1 min-w-[160px]">
@@ -1981,6 +1983,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                         </div>
                                         <button
                                             type="button"
+                                            disabled={isBookingUpdate}
                                             onClick={() => {
                                                 if (!multiInputDate) return;
                                                 if (multiInputTime && !isTimeWithinShopHours(multiInputTime)) {
@@ -2021,6 +2024,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                             </div>
                                                             <button
                                                                 type="button"
+                                                                disabled={isBookingUpdate}
                                                                 onClick={() => handleMultipleDatesChange(prev => prev.filter(x => x.id !== item.id))}
                                                                 className="text-red-500 hover:bg-red-50 px-2 py-1 rounded font-black text-[10px] uppercase transition-colors"
                                                             >
@@ -2040,20 +2044,22 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                             <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">📅 Booking Start Date</label>
                                             <input
                                                 type="date"
+                                                disabled={isBookingUpdate}
                                                 value={activeDate}
                                                 onChange={e => handleDateChange(e.target.value)}
                                                 min={minBookingDate}
-                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </div>
                                         <div className="flex flex-col gap-1 min-w-[150px]">
                                             <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">📅 Booking End Date</label>
                                             <input
                                                 type="date"
+                                                disabled={isBookingUpdate}
                                                 value={activeEndDate}
                                                 onChange={e => handleEndDateChange(e.target.value)}
                                                 min={activeDate || minBookingDate}
-                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </div>
                                         {dateMode === 'advancedSlot' && (
@@ -2061,8 +2067,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">🕐 Booking Time Slot</label>
                                                 <select
                                                     value={activeTime}
+                                                    disabled={isBookingUpdate}
                                                     onChange={e => handleTimeChange(e.target.value)}
-                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer"
+                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                                 >
                                                     <option value="">-- Select Slot --</option>
                                                     {bookableSellerTimeSlots.map(slot => (
@@ -2076,6 +2083,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">🕐 Booking Time Slot</label>
                                                 <input
                                                     type="time"
+                                                    disabled={isBookingUpdate}
                                                     value={activeTime}
                                                     min={shopHours?.min}
                                                     max={shopHours?.max}
@@ -2086,7 +2094,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         }
                                                         handleTimeChange(e.target.value);
                                                     }}
-                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                                 />
                                             </div>
                                         )}
@@ -2099,11 +2107,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                             <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">📅 Booking Date</label>
                                             <input
                                                 type="date"
+                                                disabled={isBookingUpdate}
                                                 value={activeDate}
                                                 onChange={e => handleDateChange(e.target.value)}
                                                 min={minBookingDate}
                                                 max={maxBookingDate}
-                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                             />
                                         </div>
                                         {dateMode === 'standardSlot' && (
@@ -2111,8 +2120,9 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">🕐 Booking Time Slot</label>
                                                 <select
                                                     value={activeTime}
+                                                    disabled={isBookingUpdate}
                                                     onChange={e => handleTimeChange(e.target.value)}
-                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer"
+                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                                 >
                                                     <option value="">-- Select Slot --</option>
                                                     {bookableSellerTimeSlots.map(slot => (
@@ -2126,6 +2136,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                 <label className="text-[10px] font-black text-amber-800 uppercase tracking-wider">🕐 Booking Time Slot</label>
                                                 <input
                                                     type="time"
+                                                    disabled={isBookingUpdate}
                                                     value={activeTime}
                                                     min={shopHours?.min}
                                                     max={shopHours?.max}
@@ -2136,14 +2147,14 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                                         }
                                                         handleTimeChange(e.target.value);
                                                     }}
-                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400"
+                                                    className="border border-amber-300 rounded-xl px-3 py-2 text-sm font-semibold bg-white text-slate-700 outline-none focus:ring-2 focus:ring-amber-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                                                 />
                                             </div>
                                         )}
                                     </>
                                 )}
 
-                                {(activeDate || activeEndDate || activeTime || (activeMultipleDates && activeMultipleDates.length > 0)) && (
+                                {!isBookingUpdate && (activeDate || activeEndDate || activeTime || (activeMultipleDates && activeMultipleDates.length > 0)) && (
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -2162,6 +2173,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                                     </button>
                                 )}
                             </div>
+                            {isBookingUpdate && <p className="mt-2 text-[11px] font-bold text-amber-800">Date and time slot can't be changed after booking.</p>}
                         </div>
                     )}
 
@@ -3493,9 +3505,11 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                             <button
                                 type="button"
                                 onClick={() => handleProceed()}
-                                className="w-full py-3.5 bg-gradient-to-r from-pink-500 to-purple-500 text-white font-extrabold rounded-xl hover:opacity-90 transition-all text-[13px] tracking-wide shadow-md">
+                                disabled={isBookingUpdate}
+                                className="w-full py-3.5 bg-gradient-to-r from-pink-500 to-purple-500 text-white font-extrabold rounded-xl hover:opacity-90 transition-all text-[13px] tracking-wide shadow-md disabled:cursor-not-allowed disabled:opacity-50">
                                 View Details
                             </button>
+                            {isBookingUpdate && <p className="-mt-1 text-center text-[11px] font-bold text-slate-500">Use the Update button below.</p>}
                             {isBookingUpdate && (
                                 <button
                                     type="button"
