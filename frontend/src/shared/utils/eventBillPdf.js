@@ -1,15 +1,8 @@
 import { toast } from 'sonner';
 import { resolveImageUrl } from '@/core/utils/imageUtils';
 
-// Bill / quotation PDF: each product's main cover photo (DB), once per product, on pages after the bill.
-// small: lighter photos (quotation PDF is saved in the DB). Returns how many photos could not be added.
-export const addProductCoverPages = async (doc, items = [], { small = false } = {}) => {
-    const seen = new Set();
-    const list = items.filter(it => it?.url && !seen.has(it.key || it.url) && seen.add(it.key || it.url));
-    if (!list.length) return 0;
-    const maxSide = small ? 800 : 1200;
-    const quality = small ? 0.6 : 0.75;
-    const load = (path) => new Promise((resolve) => {
+// Image (DB link) -> JPEG for the PDF (white background). null if it can't be loaded.
+export const loadBillImage = (path, maxSide = 1200, quality = 0.75) => new Promise((resolve) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         const timer = setTimeout(() => resolve(null), 15000);
@@ -28,7 +21,17 @@ export const addProductCoverPages = async (doc, items = [], { small = false } = 
         };
         img.onerror = () => { clearTimeout(timer); resolve(null); };
         img.src = String(path).startsWith('data:') ? path : resolveImageUrl(path);
-    });
+});
+
+// Bill / quotation PDF: each product's main cover photo (DB), once per product, on pages after the bill.
+// small: lighter photos (quotation PDF is saved in the DB). Returns how many photos could not be added.
+export const addProductCoverPages = async (doc, items = [], { small = false } = {}) => {
+    const seen = new Set();
+    const list = items.filter(it => it?.url && !seen.has(it.key || it.url) && seen.add(it.key || it.url));
+    if (!list.length) return 0;
+    const maxSide = small ? 800 : 1200;
+    const quality = small ? 0.6 : 0.75;
+    const load = (path) => loadBillImage(path, maxSide, quality);
     const loaded = await Promise.all(list.map(async it => ({ ...it, img: await load(it.url) })));
     const W = doc.internal.pageSize.getWidth();
     const H = doc.internal.pageSize.getHeight();
@@ -50,6 +53,56 @@ export const addProductCoverPages = async (doc, items = [], { small = false } = 
         doc.addImage(it.img.data, 'JPEG', (W - w) / 2, top, w, h);
     });
     return missed;
+};
+
+// Offline booking bill: seller's logo (Profile, DB) on the top left. Returns the logo, or null.
+export const addBillLogo = async (doc, url, x, top) => {
+    const img = url ? await loadBillImage(url, 400, 0.85) : null;
+    if (!img) return null;
+    const r = Math.min(22 / img.w, 22 / img.h);
+    doc.addImage(img.data, 'JPEG', x, top, img.w * r, img.h * r);
+    return { bottom: top + img.h * r };
+};
+
+// Offline booking bill: seller's notes (Profile, DB) below the totals. Returns the new y (same y when there are no notes).
+export const addBillNotes = (doc, notes, y) => {
+    const text = String(notes || '').trim();
+    if (!text) return y;
+    const W = doc.internal.pageSize.getWidth();
+    const H = doc.internal.pageSize.getHeight();
+    const M = 14;
+    let yy = y + 6;
+    if (yy + 10 > H - 16) { doc.addPage(); yy = 16; }
+    doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+    doc.text('NOTES', M + 2, yy); yy += 5;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+    doc.splitTextToSize(text, W - M * 2 - 4).forEach((line) => {
+        if (yy > H - 16) { doc.addPage(); yy = 16; }
+        doc.text(line, M + 2, yy); yy += 4.3;
+    });
+    return yy;
+};
+
+// Offline booking bill: seller's signature (Profile, DB) at the bottom right with "AUTHORISED SIGNATORY FOR <shop>".
+// Returns the new y (same y when there is no signature).
+export const addBillSignature = async (doc, url, shopName, y) => {
+    const img = url ? await loadBillImage(url, 600, 0.85) : null;
+    if (!img) return y;
+    const W = doc.internal.pageSize.getWidth();
+    const H = doc.internal.pageSize.getHeight();
+    const right = W - 14 - 2;
+    const r = Math.min(45 / img.w, 18 / img.h);
+    const w = img.w * r;
+    const h = img.h * r;
+    let top = y + 6;
+    if (top + h + 14 > H - 12) { doc.addPage(); top = 16; }
+    doc.addImage(img.data, 'JPEG', right - w, top, w, h);
+    let yy = top + h + 5;
+    doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+    doc.text('AUTHORISED SIGNATORY FOR', right, yy, { align: 'right' }); yy += 4;
+    doc.setFont('helvetica', 'normal');
+    doc.text(doc.splitTextToSize(String(shopName || ''), 80)[0] || '', right, yy, { align: 'right' });
+    return yy + 4;
 };
 
 // "Your Event Details" as [label, value] rows, ONLY for fields the customer filled
@@ -216,22 +269,25 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
         doc.setDrawColor(120, 120, 130); doc.rect(M + tw + 3, y - 3.6, doc.getTextWidth(tag) + 4, 5);
         doc.text(tag, M + tw + 5, y);
         y += 10;
+        const logo = sellerCopy && ob ? await addBillLogo(doc, seller.shopLogo, M, y - 6) : null;
+        const hx = logo ? M + 26 : M; // shop details next to the logo
         doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
         const companyName = seller.shopName || seller.businessName || seller.name || service.category?.name || settings?.appName || 'Jalpaino';
-        doc.text(doc.splitTextToSize(String(companyName), W - M * 2)[0], M, y);
+        doc.text(doc.splitTextToSize(String(companyName), W - M - hx)[0], hx, y);
         y += 6;
         doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
         const sellerAddress = sellerCopy ? String(seller.address || '').trim() : [seller.address, seller.locality, seller.city, seller.pincode]
             .map(v => String(v || '').trim())
             .filter((v, i, arr) => v && !arr.slice(0, i).some(prev => prev.toLowerCase().includes(v.toLowerCase())))
             .join(', ');
-        const addrLines = doc.splitTextToSize(sellerAddress, W - M * 2);
-        if (sellerAddress) { doc.text(addrLines, M, y); y += addrLines.length * 4.3; }
-        if (seller.phone || seller.mobile) { doc.text(`Mobile: ${seller.phone || seller.mobile}`, M, y); y += 4.3; }
+        const addrLines = doc.splitTextToSize(sellerAddress, W - M - hx);
+        if (sellerAddress) { doc.text(addrLines, hx, y); y += addrLines.length * 4.3; }
+        if (seller.phone || seller.mobile) { doc.text(`Mobile: ${seller.phone || seller.mobile}`, hx, y); y += 4.3; }
         if (String(seller.gstNumber || '').trim()) {
-            doc.setFont('helvetica', 'bold'); doc.text('GSTIN:', M, y);
-            doc.setFont('helvetica', 'normal'); doc.text(String(seller.gstNumber).trim(), M + 13, y); y += 4.3;
+            doc.setFont('helvetica', 'bold'); doc.text('GSTIN:', hx, y);
+            doc.setFont('helvetica', 'normal'); doc.text(String(seller.gstNumber).trim(), hx + 13, y); y += 4.3;
         }
+        if (logo) y = Math.max(y, logo.bottom + 2);
         y += 2;
         doc.setFillColor(0, 0, 0); doc.rect(M, y, W - M * 2, 2, 'F'); y += 2;
         doc.setFillColor(229, 229, 229); doc.rect(M, y, W - M * 2, 10, 'F');
@@ -242,6 +298,8 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
         const dateText = booking.createdAt ? new Date(booking.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
         doc.text(dateText, W - M - 4, y + 6.3, { align: 'right' });
         doc.setFont('helvetica', 'bold'); doc.text('Invoice Date:', W - M - 4 - doc.getTextWidth(dateText) - 2, y + 6.3, { align: 'right' });
+        // Seller's offline bill: booking status (same as the bill on the offline checkout).
+        if (sellerCopy && booking.offlineBill) doc.text(`Status: ${booking.overallStatus === 'CANCELLED' ? 'Cancelled' : booking.overallStatus === 'COMPLETED' ? 'Completed' : 'Confirmed'}`, W / 2, y + 6.3, { align: 'center' });
         y += 16;
         if (sellerCopy && booking.overallStatus === 'CANCELLED') {
             doc.setTextColor(200, 0, 0); doc.setFontSize(11);
@@ -341,7 +399,7 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             if (ob && l.sr) doc.text(String(l.sr), M + 2, y);
             doc.text(nameLines, nameX, y);
             doc.text(l.qty, cQty, y, { align: 'right' });
-            doc.text(num(l.rate), cRate, y, { align: 'right' });
+            doc.text(num(sellerCopy && ob && l.qtyNum > 0 ? r2(l.taxable / l.qtyNum) : l.rate), cRate, y, { align: 'right' }); // offline bill: rate without tax, same as the seller's bill
             doc.text(num(l.tax), cTax, y, { align: 'right' });
             if (l.gst > 0) { doc.setFontSize(7.5); doc.setTextColor(100, 100, 100); doc.text(`(${l.gst}%)`, cTax, y + 3.8, { align: 'right' }); doc.setFontSize(9.5); doc.setTextColor(0, 0, 0); }
             doc.text(num(l.amount), cAmt, y, { align: 'right' });
@@ -404,6 +462,7 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             if (sellerCopy) (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean).forEach(id => sumRow('Razorpay Ref', String(id)));
             // Date & time of the last amount received (DB, from the seller's bill API)
             if (booking.lastPaidAt) sumRow('Payment Date & Time', new Date(booking.lastPaidAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }));
+            if (sellerCopy && Number(ob.excess) > 0) sumRow('Excess Amount', money(r2(ob.excess))); // more than the total was given; the extra was returned
         } else {
             sumRow('Payment Mode', String(booking.paymentMode || 'ONLINE'));
             sumRow('Payment Status', String(booking.paymentStatus || 'PENDING'));
@@ -430,6 +489,11 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             doc.text(r, lx, yl); yl += r.length * 4.5;
         }
         y = Math.max(yr, yl);
+        // Seller's offline bill: signature at the bottom (Profile, DB)
+        if (sellerCopy && ob) {
+            y = addBillNotes(doc, seller.billNotes, y);
+            y = await addBillSignature(doc, seller.signatureImage, companyName, y);
+        }
 
         const cr = booking.cancellationRefund;
         if (booking.overallStatus === 'CANCELLED' && cr?.cancelledAt) {
@@ -458,8 +522,8 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             doc.text('This is a computer-generated bill and does not need a signature.', W / 2, y, { align: 'center' });
         }
 
-        // Seller's offline bill: each product's main cover photo (same as the bill made on the offline checkout).
-        if (sellerCopy && booking.offlineBill) {
+        // Seller's offline bill: each product's main cover photo, only when the booking was made with Booking Mode ON (event type chosen).
+        if (sellerCopy && booking.offlineBill && booking.eventType && booking.eventType !== 'Offline Booking') {
             await addProductCoverPages(doc, (booking.selectedProducts || []).map(l => ({ key: String(l.productId), name: l.productName, url: booking.productImages?.[String(l.productId)] })));
         }
         doc.save(`Bill_${booking.bookingId || booking._id}.pdf`);

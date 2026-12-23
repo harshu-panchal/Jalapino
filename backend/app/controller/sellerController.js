@@ -288,13 +288,26 @@ export const updateSellerProfile = async (req, res) => {
     const uploadedBanners = [];
     // Payment QR image uploaded from the profile (Physical / QR payment), same upload as other images.
     let uploadedPaymentQr = '';
+    // Bill logo / signature images uploaded from the profile (same upload as the Payment QR image).
+    const uploadedBillImages = {};
 
     if (Array.isArray(documentFiles) && documentFiles.length > 0) {
         for (const file of documentFiles) {
             try {
                 const fieldName = file.fieldname;
                 const isBanner = fieldName === 'banners' || fieldName.startsWith('banner');
-                if (fieldName === 'paymentQrCodeFile') {
+                if (fieldName === 'shopLogoFile' || fieldName === 'signatureFile') {
+                    let url = await saveRawFile(file.buffer, "docs", file.originalname);
+                    const reqDomain = `${req.protocol}://${req.get("host")}`;
+                    const envDomain = process.env.API_DOMAIN || "http://localhost:7000";
+                    if (url.startsWith("/")) url = `${reqDomain}${url}`;
+                    if (url.includes("localhost") || url.includes("host:7000") || url.startsWith("http://10.0.2.2")) {
+                        if (url.startsWith(envDomain)) url = url.replace(envDomain, reqDomain);
+                        else if (url.startsWith("host:7000")) url = url.replace("host:7000", reqDomain);
+                        else if (url.startsWith("http://host:7000")) url = url.replace("http://host:7000", reqDomain);
+                    }
+                    uploadedBillImages[fieldName === 'shopLogoFile' ? 'shopLogo' : 'signatureImage'] = url;
+                } else if (fieldName === 'paymentQrCodeFile') {
                     let url = await saveRawFile(file.buffer, "docs", file.originalname);
                     const reqDomain = `${req.protocol}://${req.get("host")}`;
                     const envDomain = process.env.API_DOMAIN || "http://localhost:7000";
@@ -353,6 +366,8 @@ export const updateSellerProfile = async (req, res) => {
     }
     
     seller.banners = [...finalBanners, ...uploadedBanners];
+    if (uploadedBillImages.shopLogo) seller.shopLogo = uploadedBillImages.shopLogo;
+    if (uploadedBillImages.signatureImage) seller.signatureImage = uploadedBillImages.signatureImage;
 
     // Update fields if provided
     if (name) seller.name = name;
@@ -446,6 +461,8 @@ export const updateSellerProfile = async (req, res) => {
     }
 
     // Shop description: seller can edit it only when admin has enabled the toggle.
+    // Notes for the offline booking bill (empty = remove).
+    if (req.body.billNotes !== undefined) seller.billNotes = String(req.body.billNotes || '').trim().slice(0, 1000);
     if (req.body.description !== undefined && seller.sellerDescriptionEnabled) {
       seller.description = String(req.body.description || '').trim();
     }

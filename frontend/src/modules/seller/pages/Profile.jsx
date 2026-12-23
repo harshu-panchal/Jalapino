@@ -71,6 +71,9 @@ const SellerProfile = () => {
     physicalPaymentEnabled: false,
     paymentQrCode: "",
     paymentUpiId: "",
+    shopLogo: "",
+    signatureImage: "",
+    billNotes: "",
     minGuestCapacity: 1,
     maxGuestCapacity: 500,
     totalCapacity: 100,
@@ -148,6 +151,9 @@ const SellerProfile = () => {
   const [uploadedBanners, setUploadedBanners] = useState([]);
   // Payment QR image picked from the device (uploaded with the profile, like banners).
   const [paymentQrFile, setPaymentQrFile] = useState(null);
+  // Offline booking bill: shop logo (top) and signature (bottom), uploaded with the profile.
+  const [shopLogoFile, setShopLogoFile] = useState(null);
+  const [signatureFile, setSignatureFile] = useState(null);
   const [keptBanners, setKeptBanners] = useState([]);
   const [activeDocAction, setActiveDocAction] = useState(null);
   const fileInputRefs = React.useRef({});
@@ -182,6 +188,9 @@ const SellerProfile = () => {
         physicalPaymentEnabled: data.physicalPaymentEnabled || false,
         paymentQrCode: data.paymentQrCode || "",
         paymentUpiId: data.paymentUpiId || "",
+        shopLogo: data.shopLogo || "",
+        signatureImage: data.signatureImage || "",
+        billNotes: data.billNotes || "",
         minGuestCapacity: data.minGuestCapacity || 1,
         maxGuestCapacity: data.maxGuestCapacity || 500,
         totalCapacity: data.totalCapacity || 100,
@@ -492,6 +501,10 @@ const SellerProfile = () => {
         payload.append("banners", file);
       });
       if (paymentQrFile) payload.append("paymentQrCodeFile", paymentQrFile);
+      if (shopLogoFile) payload.append("shopLogoFile", shopLogoFile);
+      if (signatureFile) payload.append("signatureFile", signatureFile);
+      // Bill notes always sent (empty clears them).
+      payload.set("billNotes", String(formData.billNotes || ""));
       // UPI ID always sent (empty clears it) when admin enabled Physical Payment.
       if (profile?.physicalPaymentEnabled || profile?.physicalPaymentOfflineEnabled) payload.set("paymentUpiId", String(formData.paymentUpiId || "").trim());
       else payload.delete("paymentUpiId");
@@ -501,6 +514,8 @@ const SellerProfile = () => {
       setIsEditing(false);
       setUploadedBanners([]);
       setPaymentQrFile(null);
+      setShopLogoFile(null);
+      setSignatureFile(null);
       fetchProfile();
     } catch (error) {
       toast.error(error.response?.data?.message || "Failed to update profile");
@@ -679,6 +694,55 @@ const SellerProfile = () => {
                     <p className="text-[10px] font-semibold text-slate-400 ml-1">This description is shown to customers on your Plan My Event page.</p>
                   </div>
                 )}
+
+                {/* Offline booking bill (PDF invoice): logo on top, signature at the bottom. Click "Save" to update. */}
+                {[
+                  ["Shop Logo (Bill)", "shopLogo", shopLogoFile, setShopLogoFile, "Shown on top of your offline booking bill."],
+                  ["Signature (Bill)", "signatureImage", signatureFile, setSignatureFile, "Shown at the bottom of your offline booking bill."],
+                ].map(([label, key, file, setFile, hint]) => (
+                  <div key={key} className="space-y-3">
+                    <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                      {label}
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={!isEditing}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        if (!f.type.startsWith("image/")) { toast.error("Please choose an image file."); return; }
+                        if (f.size > 5 * 1024 * 1024) { toast.error("Image must be under 5 MB."); return; }
+                        setFile(f);
+                      }}
+                      className="block w-full text-sm text-slate-600 file:mr-4 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-xs file:font-bold file:text-white disabled:opacity-60"
+                    />
+                    <p className="text-[11px] text-slate-500">{isEditing ? `${hint} Choose an image, then click Save.` : 'Click Edit to upload or change the image.'}</p>
+                    {(file || formData[key]) && (
+                      <div className="mt-2 border border-slate-200 rounded-xl p-2 bg-white inline-block">
+                        <img src={file ? URL.createObjectURL(file) : formData[key]} alt={label} className="h-20 w-32 object-contain" />
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {/* Notes shown on the offline booking bill (PDF invoice). Click "Save" to update. */}
+                <div className="space-y-3 md:col-span-2">
+                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                    Notes (Bill)
+                  </label>
+                  <textarea
+                    name="billNotes"
+                    rows={4}
+                    maxLength={1000}
+                    value={formData.billNotes || ""}
+                    onChange={(e) => setFormData({ ...formData, billNotes: e.target.value })}
+                    disabled={!isEditing}
+                    placeholder="e.g. Goods once sold will not be taken back."
+                    className="w-full px-5 py-4 bg-slate-50 border-2 border-transparent rounded-lg text-sm font-medium text-slate-700 outline-none focus:bg-white focus:border-slate-100 transition-all disabled:opacity-70 resize-y"
+                  />
+                  <p className="text-[10px] font-semibold text-slate-400 ml-1">These notes are shown on your offline booking bill.</p>
+                </div>
 
                 <div className="space-y-3">
                   <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">

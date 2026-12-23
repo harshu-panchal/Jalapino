@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { sellerEventApi } from '../../services/sellerEventApi';
 import { sellerCalendarApi } from '../../services/sellerCalendarApi';
-import { HiOutlineCalendar, HiChevronLeft, HiChevronRight, HiOutlineInformationCircle } from 'react-icons/hi2';
+import { HiChevronLeft, HiChevronRight } from 'react-icons/hi2';
 import { toast } from 'sonner';
 
 const EventCalendar = () => {
@@ -192,7 +192,7 @@ const EventCalendar = () => {
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Calendar */}
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
                     <div className="flex justify-between items-center mb-6">
                         <button onClick={prevMonth} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
                             <HiChevronLeft className="w-6 h-6 text-slate-600" />
@@ -216,70 +216,10 @@ const EventCalendar = () => {
                     {/* Legend */}
                     <div className="flex gap-4 mt-4 pt-4 border-t border-slate-100">
                         <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded bg-green-100 border border-green-300"></div><span className="text-[10px] text-slate-500 font-medium">Has Booking</span></div>
-                        <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded bg-red-100 border border-red-300"></div><span className="text-[10px] text-slate-500 font-medium">Blocked</span></div>
                         <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded bg-blue-50 border border-blue-400 ring-1 ring-blue-300"></div><span className="text-[10px] text-slate-500 font-medium">Selected</span></div>
                     </div>
                 </div>
 
-                {/* Booking detail sidebar */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
-                    <h4 className="font-bold text-slate-800 mb-4 border-b border-slate-100 pb-2 flex items-center gap-2">
-                        <HiOutlineInformationCircle className="w-5 h-5 text-green-600" />
-                        {selectedDayBookings ? `Bookings — ${selectedDayBookings.date}` : 'Booking Details'}
-                    </h4>
-
-                    {selectedDayBookings ? (
-                        <div className="space-y-3">
-                            <button onClick={() => setSelectedDayBookings(null)} className="text-[10px] text-slate-400 hover:text-slate-700 font-bold flex items-center gap-1 mb-2">← Back to all</button>
-                            {selectedDayBookings.bookings.map(res => (
-                                <div key={res._id} className="bg-slate-50 rounded-xl p-3 border border-slate-100">
-                                    <div className="flex items-center justify-between mb-2">
-                                        <p className="font-bold text-slate-800 text-sm">{res.customerInfo?.name}</p>
-                                        <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold uppercase ${res.status === 'confirmed' ? 'bg-green-100 text-green-700' : res.status === 'pending' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>
-                                            {res.status}
-                                        </span>
-                                    </div>
-                                    <div className="space-y-1">
-                                        {res.eventTime && <p className="text-xs text-slate-600 font-medium">🕐 {res.eventTime}</p>}
-                                        {res.guestCount && <p className="text-xs text-slate-600 font-medium">👥 {res.guestCount} Guests</p>}
-                                        {res.location?.address && <p className="text-xs text-slate-500">📍 {res.location.address}</p>}
-                                        {res.amount && <p className="text-xs font-bold text-green-700">₹{res.amount.toLocaleString()}</p>}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <>
-                            <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
-                                <HiOutlineCalendar className="w-10 h-10 text-slate-200 mb-3" />
-                                <p className="text-slate-400 text-sm font-medium">Click a date with bookings<br/>to see full details</p>
-                            </div>
-
-                            {reservations.length > 0 && (
-                                <div className="mt-2 pt-4 border-t border-slate-100">
-                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-3">All Upcoming ({reservations.length})</p>
-                                    <div className="space-y-2">
-                                        {reservations.slice(0, 6).map(res => (
-                                            <div key={res._id} className="flex items-center gap-3 p-2 bg-slate-50 rounded-lg border border-slate-100">
-                                                <div className="w-9 h-9 bg-green-100 text-green-700 rounded-lg flex items-center justify-center font-bold text-sm shrink-0">
-                                                    {new Date(res.eventDate).getDate()}
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <p className="font-bold text-slate-800 text-xs truncate">{res.customerInfo?.name}</p>
-                                                    <p className="text-[10px] text-slate-500 truncate">
-                                                        {new Date(res.eventDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
-                                                        {res.eventTime ? ` · ${res.eventTime.split(' - ')[0]}` : ''}
-                                                        {res.guestCount ? ` · ${res.guestCount}g` : ''}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </>
-                    )}
-                </div>
             </div>
         </div>
     );

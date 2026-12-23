@@ -208,6 +208,7 @@ const EventReservations = () => {
     const [actionLoading, setActionLoading] = useState(false);
     const [loadingResId, setLoadingResId] = useState(null);
     const [filter, setFilter] = useState('all');
+    const [filterDate, setFilterDate] = useState(''); // Calendar button: only bookings of this date (YYYY-MM-DD)
     const [searchParams] = useSearchParams();
 
     // Restore modal state from URL or session storage on initial load
@@ -499,7 +500,15 @@ const EventReservations = () => {
     };
 
     // Each tab shows exactly the bookings whose badge (shown on the card) matches it.
+    // Same day as shown on the card (formatResDate), as YYYY-MM-DD.
+    const toDayKey = (value) => {
+        if (!value) return '';
+        const text = String(value);
+        const d = /^\d{4}-\d{2}-\d{2}/.test(text) ? new Date(`${text.slice(0, 10)}T00:00:00`) : new Date(value);
+        return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
     const filteredReservations = reservations.filter(r => {
+        if (filterDate && ![r.eventDate, ...(r.multipleEvents || []).map(e => e?.date)].some(v => toDayKey(v) === filterDate)) return false;
         if (filter === 'all') return true;
         const disp = getDisplayStatus(r).label.toLowerCase();
         if (filter === 'pending') return disp === 'requested';
@@ -529,6 +538,15 @@ const EventReservations = () => {
                 </div>
                 
                 <div className="flex gap-2 bg-white p-1 rounded-xl shadow-sm border border-slate-200 overflow-x-auto w-full sm:w-auto">
+                    {/* Calendar: pick a date -> only that date's bookings (with the status tab below) */}
+                    <label className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${filterDate ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+                        <HiOutlineCalendarDays className="w-4 h-4 shrink-0" />
+                        {filterDate ? formatResDate(filterDate) : 'Calendar'}
+                        <input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch { /* not supported */ } }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="Filter by date" />
+                    </label>
+                    {filterDate && (
+                        <button type="button" onClick={() => setFilterDate('')} className="shrink-0 px-2 py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-500 hover:bg-slate-100" aria-label="Clear date">✕</button>
+                    )}
                     {[
                         { key: 'all', label: 'All' },
                         { key: 'pending', label: 'Requested' },
@@ -733,7 +751,7 @@ const EventReservations = () => {
                 
                 {filteredReservations.length === 0 && (
                     <div className="col-span-full py-20 text-center">
-                        <p className="text-slate-500 font-medium text-lg">No {filter !== 'all' ? filter : ''} reservations found.</p>
+                        <p className="text-slate-500 font-medium text-lg">No {filter !== 'all' ? filter : ''} reservations found{filterDate ? ` on ${formatResDate(filterDate)}` : ''}.</p>
                     </div>
                 )}
             </div>
@@ -779,6 +797,8 @@ const EventReservations = () => {
 
                         <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 space-y-4 mb-5 border border-slate-100">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                {/* Offline booking made with Booking Mode OFF: no booking date / time slot */}
+                                {!(selectedRes.bookingSource === 'OFFLINE' && selectedRes.eventType === 'Offline Booking') && (<>
                                 <div>
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Booking Date</p>
                                     <p className="font-bold text-slate-700 flex items-center gap-2 text-xs sm:text-sm">
@@ -793,6 +813,7 @@ const EventReservations = () => {
                                         {formatResTime(selectedRes.eventTime)}
                                     </p>
                                 </div>
+                                </>)}
                                 {Boolean(selectedRes.guestCount && Number(selectedRes.guestCount) > 0) && (
                                     <div>
                                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Guests</p>
@@ -877,7 +898,7 @@ const EventReservations = () => {
                                             offline && upi > 0 && ['Physical Payment', upi, 'text-emerald-700'],
                                             !offline && p.cod > 0 && [String(selectedRes.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', p.cod, 'text-emerald-700'],
                                             ['Total Paid', p.paid, 'text-slate-900'],
-                                            p.balance > 0 && [p.isCod ? 'Balance Due (Cash)' : 'Balance Due', p.balance, 'text-amber-700'],
+                                            p.balance > 0 && ['Balance Due', p.balance, 'text-amber-700'],
                                         ].filter(Boolean);
                                         return (
                                             <div className="mt-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1 text-xs">

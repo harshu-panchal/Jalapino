@@ -11,7 +11,7 @@ import axiosInstance from '@core/api/axios';
 import { useSettings } from '@core/context/SettingsContext';
 import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
-import { addProductCoverPages } from '@/shared/utils/eventBillPdf';
+import { addProductCoverPages, addBillLogo, addBillSignature, addBillNotes } from '@/shared/utils/eventBillPdf';
 import OfflineQuotationList, { OFFLINE_QUOTATION_REF_KEY, OFFLINE_BOOKING_EDIT_KEY, readQuotationRef, readBookingEdit, toProductsDraft } from './OfflineQuotationList';
 
 const CHECKOUT_STATE_KEY = 'jalapino_plan_event_checkout';
@@ -251,6 +251,8 @@ const EventCheckoutPage = () => {
     const billReceived = !billUdharOn ? billGrandTotal
         : Math.min(billGrandTotal, billIsAdvance ? billAdvance : (billIsKeep ? billReceivedBefore : round2(toNum(billUdhar.received))));
     const billUdharAmount = billUdharOn ? round2(billGrandTotal - billReceived) : 0;
+    // Amount typed more than the total (before the payment): shown as Excess Amount (to give back); the booking keeps the total.
+    const billExcessAmount = billUdharOn && !billIsAdvance && !billIsKeep ? Math.max(0, round2(toNum(billUdhar.received) - billGrandTotal)) : 0;
     // Mix payment (admin ON for this seller, DB): the amount paid now is split into Cash + Online.
     // With Udhar ON, only the 'Received Now' part is split; the rest stays Udhar.
     const [billMix, setBillMix] = useState(() => savedBill?.mix || { on: false, cash: '' });
@@ -300,6 +302,8 @@ const EventCheckoutPage = () => {
     const takePayment = (kind, mode) => {
         setBillMix(prev => ({ ...prev, on: false }));
         setBillPayMode(mode);
+        // Update Bill with "Custom" chosen: Cash / Physical Payment / Online (Razorpay) only sets the mode; the Custom amount stays.
+        if (kind === 'full' && billBalanceUpdate && billUdharOn && !billIsKeep) return;
         setBillUdhar(kind === 'advance' ? { on: true, advance: true, received: '' } : { on: false, received: '' });
     };
     const [rzpPaid, setRzpPaid] = useState(null); // { razorpay_order_id, razorpay_payment_id, razorpay_signature, amount }
@@ -323,7 +327,18 @@ const EventCheckoutPage = () => {
     const [billReady, setBillReady] = useState(false);
     const billShown = billReady || Boolean(savedBooking) || Boolean(payLink) || Boolean(rzpPaid);
     const billCardRef = useRef(null);
+    // Invoice No. made on the first Generate Bill (nothing saved yet); after the payment the booking is saved with this same number.
+    const [billInvoiceNo, setBillInvoiceNo] = useState(() => (isOfflineBooking ? String(state?.offlineInvoiceNo || '') : ''));
     const showBill = () => {
+        if (isOfflineBooking && !savedBooking && !bookingEdit?._id && !billInvoiceNo) {
+            const no = `EVT-${Date.now()}`;
+            setBillInvoiceNo(no);
+            try {
+                const next = { ...(state || {}), offlineInvoiceNo: no };
+                sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(next));
+                navigate(pathname, { replace: true, state: next });
+            } catch { /* storage blocked */ }
+        }
         setBillReady(true);
         setTimeout(() => billCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     };
@@ -429,6 +444,7 @@ const EventCheckoutPage = () => {
     // Data to save the booking (also kept with a payment link, so it can be saved when the customer pays later).
     const getBookingBody = (razorpay) => ({
         editBookingId: bookingEdit?._id || undefined,
+        invoiceNo: !bookingEdit?._id && billInvoiceNo ? billInvoiceNo : undefined, // same Invoice No. as shown on the bill
         eventDetailsOff: offlineEventDetailsOff,
         offlineCustomer,
         // Booking Mode OFF: no event type / date / time / remarks / event details are saved.
@@ -442,7 +458,7 @@ const EventCheckoutPage = () => {
             return { productId: p._id, quantity: Number(p.quantity || 1), price: pr.baseUnitPrice, addOnTotal: pr.totalAddOnExtra, selectedVariant: p.selectedVariant || null, selectedAddOns: p.selectedAddOns || [], selectedColors: p.selectedColors || [] };
         }),
         bill: { charges: billCharges, discount: billDiscount, tcs: billTcs, roundOff: billRoundOff, remarks: billRemarks, grandTotal: billGrandTotal },
-        payment: { udhar: billUdharOn && !billIsAdvance && !billIsKeep, advance: billIsAdvance, keep: billIsKeep, received: billReceived, mode: billPayModeShown, mix: billMixOn, cash: billMixCash, upi: billMixUpi, razorpay,
+        payment: { udhar: billUdharOn && !billIsAdvance && !billIsKeep, advance: billIsAdvance, keep: billIsKeep, received: billReceived, excess: billExcessAmount, mode: billPayModeShown, mix: billMixOn, cash: billMixCash, upi: billMixUpi, razorpay,
             // Update: what this page was opened with (the server checks that nothing changed since).
             ...(bookingEdit?._id ? { receivedBefore: billReceivedBefore, totalBefore: bookingEdit.total } : {}) },
     });
@@ -459,7 +475,7 @@ const EventCheckoutPage = () => {
             const res = await axiosInstance.post('/seller/offline-bookings', getBookingBody(billOnlineDue > 0 ? rzpPaid : null));
             const booking = res?.data?.result;
             if (!booking?._id) throw new Error('Could not save the booking');
-            const savedRef = { _id: booking._id, bookingId: booking.bookingId, createdAt: booking.createdAt, total: Number(booking.totalAmount) || 0, balance: Number(booking.offlineBill?.balance) || 0, paid: { cash: Number(booking.offlineBill?.cash) || 0, upi: Number(booking.offlineBill?.upi) || 0, online: Number(booking.offlineBill?.online) || 0 }, razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean), lastPaidAt: booking.offlineBill?.lastPaidAt || null };
+            const savedRef = { _id: booking._id, bookingId: booking.bookingId, createdAt: booking.createdAt, total: Number(booking.totalAmount) || 0, balance: Number(booking.offlineBill?.balance) || 0, paid: { cash: Number(booking.offlineBill?.cash) || 0, upi: Number(booking.offlineBill?.upi) || 0, online: Number(booking.offlineBill?.online) || 0 }, razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean), lastPaidAt: booking.offlineBill?.lastPaidAt || null, excess: Number(booking.offlineBill?.excess) || 0 };
             setSavedBooking(savedRef);
             setPayLink(null);
             try {
@@ -666,6 +682,8 @@ const EventCheckoutPage = () => {
         const paise = Math.round((total - rupees) * 100);
         return `${words(rupees)} Rupees${paise ? ` and ${two(paise)} Paise` : ''}`;
     };
+    // Booking status on the bill: Requested (no payment yet) -> Confirmed (paid / saved) -> Completed (Mark as Completed).
+    const getBillStatusText = (saved) => (saved?.cancelled ? 'Cancelled' : saved?.completed ? 'Completed' : (saved || bookingEdit?._id) ? 'Confirmed' : 'Requested');
     const getPayStatusText = (received) => (received >= billGrandTotal ? 'Paid' : received > 0 ? 'Partially Paid' : 'Pending');
     const getBillLines = (hsnRates = {}) => {
         // Lines: products (GST from HSN; Include = inside the price, Exclude = added on top) + additional charges (amount + GST)
@@ -724,11 +742,13 @@ const EventCheckoutPage = () => {
     // Tax Invoice PDF (download / print). Item GST % comes from the product HSN (DB, /hsn/active);
     // Include: tax = amount - amount / (1 + GST%); Exclude: tax = GST% on top of the price. Totals are the same as the screen.
     const handleBill = async (mode = 'download', savedRef = null, confirmed = false) => {
-        if (mode !== 'quotation' && !savedRef && !confirmed && needsPayConfirm) { setPayConfirmCode(''); setPayConfirm(mode); return; }
+        // Offline: Download / Print Bill before the payment = only the bill PDF (status Requested); the booking is saved with the payment.
+        const preview = isOfflineBooking && ['download', 'print'].includes(mode) && !savedRef && !savedBooking;
+        if (mode !== 'quotation' && !preview && !savedRef && !confirmed && needsPayConfirm) { setPayConfirmCode(''); setPayConfirm(mode); return; }
         try {
             // Generate / Download / Print Bill -> booking saved in the DB first (quotation is not saved).
-            const savedForBill = mode === 'quotation' ? null : (savedRef || (savedBooking ? await refreshBillPayment(savedBooking) : await ensureOfflineBookingSaved()));
-            if (mode !== 'quotation' && !savedForBill) return;
+            const savedForBill = mode === 'quotation' || preview ? null : (savedRef || (savedBooking ? await refreshBillPayment(savedBooking) : await ensureOfflineBookingSaved()));
+            if (mode !== 'quotation' && !preview && !savedForBill) return;
             const { jsPDF } = await import('jspdf');
             let hsnRates = {};
             try {
@@ -749,7 +769,7 @@ const EventCheckoutPage = () => {
             const now = new Date();
             // Quotation opened with "Edit" from the Offline Quotation list keeps its own number.
             const quoteRef = isQuote ? readQuotationRef() : null;
-            const billNo = savedForBill?.bookingId || quoteRef?.quotationNo || `${isQuote ? 'QUO' : 'BILL'}-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-6)}`;
+            const billNo = savedForBill?.bookingId || quoteRef?.quotationNo || (!isQuote && (bookingEdit?.bookingId || billInvoiceNo)) || `${isQuote ? 'QUO' : 'BILL'}-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getTime()).slice(-6)}`;
 
             const { lines, totalQty, totalTax, totalAmountLines, taxableTotal, byRate } = getBillLines(hsnRates);
 
@@ -764,17 +784,22 @@ const EventCheckoutPage = () => {
                 doc.text(tag, M + tw + 5, y);
             }
             y += 10;
+            // Bill (not quotation): seller's logo on the top left and signature at the bottom (Profile, DB).
+            const billImages = !isQuote && isOfflineBooking ? await axiosInstance.get('/seller/profile').then(r => r?.data?.result || null).catch(() => null) : null;
+            const logo = billImages ? await addBillLogo(doc, billImages.shopLogo, M, y - 6) : null;
+            const hx = logo ? M + 26 : M; // shop details next to the logo
             doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
-            doc.text(String(selectedSeller?.shopName || selectedSeller?.name || ''), M, y);
+            doc.text(String(selectedSeller?.shopName || selectedSeller?.name || ''), hx, y);
             y += 6;
             doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-            const addrLines = doc.splitTextToSize(String(selectedSeller?.address || ''), W - M * 2);
-            if (addrLines.length && addrLines[0]) { doc.text(addrLines, M, y); y += addrLines.length * 4.3; }
-            if (selectedSeller?.phone) { doc.text(`Mobile: ${selectedSeller.phone}`, M, y); y += 4.3; }
+            const addrLines = doc.splitTextToSize(String(selectedSeller?.address || ''), W - M - hx);
+            if (addrLines.length && addrLines[0]) { doc.text(addrLines, hx, y); y += addrLines.length * 4.3; }
+            if (selectedSeller?.phone) { doc.text(`Mobile: ${selectedSeller.phone}`, hx, y); y += 4.3; }
             if (String(selectedSeller?.gstNumber || '').trim()) {
-                doc.setFont('helvetica', 'bold'); doc.text('GSTIN:', M, y);
-                doc.setFont('helvetica', 'normal'); doc.text(String(selectedSeller.gstNumber).trim(), M + 13, y); y += 4.3;
+                doc.setFont('helvetica', 'bold'); doc.text('GSTIN:', hx, y);
+                doc.setFont('helvetica', 'normal'); doc.text(String(selectedSeller.gstNumber).trim(), hx + 13, y); y += 4.3;
             }
+            if (logo) y = Math.max(y, logo.bottom + 2);
             y += 2;
             doc.setFillColor(0, 0, 0); doc.rect(M, y, W - M * 2, 2, 'F'); y += 2;
             doc.setFillColor(229, 229, 229); doc.rect(M, y, W - M * 2, 10, 'F');
@@ -784,6 +809,7 @@ const EventCheckoutPage = () => {
             const dateText = getBillDateText(savedForBill); // quotation: today
             doc.text(dateText, W - M - 4, y + 6.3, { align: 'right' });
             doc.setFont('helvetica', 'bold'); doc.text(isQuote ? 'Quotation Date:' : 'Invoice Date:', W - M - 4 - doc.getTextWidth(dateText) - 2, y + 6.3, { align: 'right' });
+            if (!isQuote && isOfflineBooking) doc.text(`Status: ${getBillStatusText(savedForBill)}`, W / 2, y + 6.3, { align: 'center' });
             y += 16;
             if (savedForBill?.cancelled) {
                 doc.setTextColor(200, 0, 0); doc.setFontSize(11);
@@ -857,7 +883,7 @@ const EventCheckoutPage = () => {
                 if (!isQuote && l.sr) doc.text(String(l.sr), M + 2, y);
                 doc.text(nameLines, nameX, y);
                 doc.text(l.qty, cQty, y, { align: 'right' });
-                doc.text(num(l.rate), cRate, y, { align: 'right' });
+                doc.text(num(!isQuote && l.qtyNum > 0 ? round2(l.taxable / l.qtyNum) : l.rate), cRate, y, { align: 'right' }); // bill only: rate without tax (Inclusive: tax taken out; Exclusive: as entered)
                 doc.text(num(l.tax), cTax, y, { align: 'right' });
                 if (l.gst > 0) { doc.setFontSize(7.5); doc.setTextColor(100, 100, 100); doc.text(`(${l.gst}%)`, cTax, y + 3.8, { align: 'right' }); doc.setFontSize(9.5); doc.setTextColor(0, 0, 0); }
                 doc.text(num(l.amount), cAmt, y, { align: 'right' });
@@ -902,17 +928,18 @@ const EventCheckoutPage = () => {
             let balanceNow = billBalance;
             if (!isQuote) {
                 // Cash + online together (Mix, or an edited bill whose first part was paid online) -> both shown.
-                const paid = savedForBill?.paid || billPaidParts;
+                const paid = savedForBill?.paid || (preview ? paidBefore : billPaidParts); // before the payment: only what is received already
                 const paidRows = [['Cash', 'Paid in Cash', paid.cash], ['UPI', 'Physical Payment', paid.upi], ['Online', 'Paid Online', paid.online]].filter(([, , v]) => Number(v) > 0);
-                const splitPaid = billMixOn || paidRows.length > 1;
-                const receivedNow = savedForBill?.paid ? Math.min(billGrandTotal, round2(Number(paid.cash || 0) + Number(paid.upi || 0) + Number(paid.online || 0))) : billReceived;
+                const splitPaid = (!preview && billMixOn) || paidRows.length > 1;
+                const receivedNow = savedForBill?.paid ? Math.min(billGrandTotal, round2(Number(paid.cash || 0) + Number(paid.upi || 0) + Number(paid.online || 0))) : (preview ? billReceivedBefore : billReceived);
                 balanceNow = round2(billGrandTotal - receivedNow);
                 sumRow('Payment Status', getPayStatusText(receivedNow));
                 sumRow(splitPaid ? 'Received' : `Received (${(paidRows[0]?.[0] || billPayModeShown).replace('UPI', 'Physical Payment')})`, money(receivedNow));
                 if (splitPaid) paidRows.forEach(([, label, value]) => sumRow(label, money(value)));
-                const razorpayRefs = savedForBill?.razorpayRefs?.length ? savedForBill.razorpayRefs : [rzpPaid?.razorpay_payment_id].filter(Boolean);
+                const razorpayRefs = savedForBill?.razorpayRefs?.length ? savedForBill.razorpayRefs : (preview ? [] : [rzpPaid?.razorpay_payment_id].filter(Boolean));
                 razorpayRefs.forEach(ref => sumRow('Razorpay Ref', String(ref)));
                 if (savedForBill?.lastPaidAt && receivedNow > 0) sumRow('Payment Date & Time', fmtDateTime(savedForBill.lastPaidAt));
+                if (Number(savedForBill?.excess) > 0) sumRow('Excess Amount', money(savedForBill.excess));
                 if (balanceNow > 0) sumRow('Balance Amount', money(balanceNow), true);
             }
             const advancePercent = Number(selectedSeller?.advancePaymentPercentage);
@@ -935,9 +962,10 @@ const EventCheckoutPage = () => {
                 const r = doc.splitTextToSize(billRemarks.trim(), 80);
                 doc.text(r, lx, yl); yl += r.length * 4.5;
             }
+            if (billImages) await addBillSignature(doc, billImages.signatureImage, selectedSeller?.shopName || selectedSeller?.name || '', addBillNotes(doc, billImages.billNotes, Math.max(yr, yl)));
 
-            // Each product's main cover photo after the bill (quotation: only when Booking Mode is ON).
-            if (isOfflineBooking && (!isQuote || !offlineEventDetailsOff)) {
+            // Each product's main cover photo after the bill / quotation: only when Booking Mode is ON.
+            if (isOfflineBooking && !offlineEventDetailsOff) {
                 const missed = await addProductCoverPages(doc, selectedProducts.map(p => ({ key: String(p._id), name: p.name, url: p.mainImage })), { small: isQuote });
                 if (missed > 0) toast.info(`${missed} product photo(s) could not be added to the PDF.`);
             }
@@ -946,7 +974,7 @@ const EventCheckoutPage = () => {
                 // Generate Quotation: saved in the DB (Offline Quotation list: Download PDF / Print / Edit).
                 persistOfflineDraft();
                 const draft = {
-                    checkout: { ...(state || {}), offlineSavedBooking: undefined, offlineSavedBill: undefined },
+                    checkout: { ...(state || {}), offlineSavedBooking: undefined, offlineSavedBill: undefined, offlineInvoiceNo: undefined },
                     bill: JSON.parse(sessionStorage.getItem('jalapino_offline_quotation_bill') || 'null'),
                     // Products for Edit: from this checkout (same fields the offline booking page restores).
                     products: toProductsDraft(selectedProducts),
@@ -975,7 +1003,7 @@ const EventCheckoutPage = () => {
                 doc.save(fileName);
             }
             // Generate / Download / Print Bill done: this booking's quotation no longer shows Quotation No. to Edit in the list.
-            const billedRef = !isQuote && isOfflineBooking ? readQuotationRef() : null;
+            const billedRef = !isQuote && !preview && isOfflineBooking ? readQuotationRef() : null;
             if (billedRef?.id) {
                 try { await axiosInstance.post('/seller/offline-quotations', { id: billedRef.id, billGenerated: true, customer: offlineCustomer }); }
                 catch { toast.error('Bill is ready, but the Offline Quotation list was not updated. Please click the bill button again.'); }
@@ -1550,7 +1578,8 @@ const EventCheckoutPage = () => {
                                             {String(selectedSeller?.gstNumber || '').trim() && <p><b>GSTIN:</b> {String(selectedSeller.gstNumber).trim()}</p>}
                                         </div>
                                         <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-700">
-                                            <span className="break-all"><b>Invoice No.:</b> {savedBooking?.bookingId || bookingEdit?.bookingId || 'After payment'}</span>
+                                            <span className="break-all"><b>Invoice No.:</b> {savedBooking?.bookingId || bookingEdit?.bookingId || billInvoiceNo || 'After payment'}</span>
+                                            <span><b>Status:</b> {getBillStatusText(savedBooking)}</span>
                                             <span><b>Invoice Date:</b> {getBillDateText(savedBooking || bookingEdit)}</span>
                                         </div>
                                         <div className="grid grid-cols-1 gap-3 text-xs text-slate-600 sm:grid-cols-2">
@@ -1621,12 +1650,12 @@ const EventCheckoutPage = () => {
                             {String(billRemarks || '').trim() && <p className="whitespace-pre-line break-words text-sm text-slate-600"><b className="text-slate-800">Notes:</b> {String(billRemarks).trim()}</p>}
                             </fieldset>
 
-                            {savedBooking ? (
+                            {/* Download / Print Bill: also before the payment (bill PDF only, status Requested) */}
                             <div className="grid grid-cols-2 gap-3">
                                 <button type="button" onClick={() => handleBill('download')} className="rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform">Download Bill</button>
                                 <button type="button" onClick={() => handleBill('print')} className="rounded-xl border-2 border-purple-200 bg-white py-3 text-sm font-bold text-purple-700 active:scale-95 transition-transform">Print Bill</button>
                             </div>
-                            ) : (
+                            {!savedBooking && (
                             <h3 className="border-t border-slate-200 pt-4 text-base font-bold text-slate-800">Payment</h3>
                             )}
 
@@ -1646,6 +1675,9 @@ const EventCheckoutPage = () => {
                                     ))}
                                     {savedBooking.lastPaidAt && billReceived > 0 && (
                                         <div className="flex justify-between gap-3 text-sm text-slate-600"><span>Payment Date & Time</span><span className="shrink-0 font-semibold text-slate-800">{fmtDateTime(savedBooking.lastPaidAt)}</span></div>
+                                    )}
+                                    {Number(savedBooking.excess) > 0 && (
+                                        <div className="flex justify-between gap-3 text-sm text-slate-600"><span>Excess Amount</span><span className="shrink-0 font-semibold text-rose-600">₹{fmt2(savedBooking.excess)}</span></div>
                                     )}
                                     <div className="flex items-center justify-between gap-3">
                                         <span className={`font-bold ${billBalance > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>Balance Amount</span>
@@ -1688,7 +1720,7 @@ const EventCheckoutPage = () => {
                                     </div>
                                     <div className="grid grid-cols-2 gap-2">
                                         {billPayModes.map(([m, label]) => (
-                                            <button key={m} type="button" onClick={() => takePayment('full', m)} className={`rounded-lg border px-2 py-2 text-xs font-bold ${!billUdharOn && !billMixOn && billPayModeShown === m ? 'border-amber-600 bg-amber-600 text-white' : 'border-amber-300 bg-white text-amber-700'}`}>{label}</button>
+                                            <button key={m} type="button" onClick={() => takePayment('full', m)} className={`rounded-lg border px-2 py-2 text-xs font-bold ${(!billUdharOn || (billBalanceUpdate && !billIsKeep)) && !billMixOn && billPayModeShown === m ? 'border-amber-600 bg-amber-600 text-white' : 'border-amber-300 bg-white text-amber-700'}`}>{label}</button>
                                         ))}
                                         <button type="button" onClick={() => setBillUdhar({ on: true, keep: true, received: '' })} className={`rounded-lg border px-2 py-2 text-xs font-bold ${billIsKeep ? 'border-amber-600 bg-amber-600 text-white' : 'border-amber-300 bg-white text-amber-700'}`}>{udharAllowed ? 'Udhar' : 'Pay Later'}</button>
                                     </div>
@@ -1737,6 +1769,10 @@ const EventCheckoutPage = () => {
                             <div className="flex items-center justify-between">
                                 <span className={`font-bold ${billUdharAmount > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>Balance after this payment{udharAllowed ? ' (Udhar)' : ''}</span>
                                 <span className={`font-black ${billUdharAmount > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>₹{fmt2(billUdharAmount)}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                                <span className={`font-bold ${billExcessAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>Excess Amount</span>
+                                <span className={`font-black ${billExcessAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>₹{fmt2(billExcessAmount)}</span>
                             </div>
 
                             {/* Physical Payment: the seller's own QR / UPI ID */}

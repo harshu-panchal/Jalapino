@@ -1769,7 +1769,7 @@ export const getOfflineBookingBill = async (req, res) => {
         const sellerId = req.user.id || req.user._id;
         const booking = mongoose.Types.ObjectId.isValid(req.params.id)
             ? await EventBooking.findOne({ _id: req.params.id, 'services.seller': sellerId, bookingSource: 'OFFLINE' })
-                .populate('services.seller', 'name shopName address state phone gstNumber advanceBookingEnabled')
+                .populate('services.seller', 'name shopName address state phone gstNumber advanceBookingEnabled shopLogo signatureImage billNotes')
                 .lean()
             : null;
         if (!booking?.offlineBill) return handleResponse(res, 404, 'Booking not found');
@@ -2165,6 +2165,7 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
         const receivedBefore = offRound2(paidBefore.cash + paidBefore.upi + paidBefore.online);
         const advancePercentage = Number(seller.advancePaymentPercentage || 0);
         let received = grandTotal;
+        let excess = 0; // amount given more than the total (returned by the seller); shown on the bill
         if (payment.advance) {
             // Advance token only (seller's advance setting, same % as online booking).
             if (!seller.advanceBookingEnabled || !(advancePercentage > 0)) return handleResponse(res, 400, 'Advance payment is not enabled for this seller.');
@@ -2175,6 +2176,7 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
         } else if ((seller.udharPaymentEnabled || (editing && receivedBefore > 0)) && payment.udhar) {
             // Udhar (admin ON), or Update Bill of a booking already paid in part: "Custom" = part of the balance now.
             received = Math.min(grandTotal, offRound2(offPositive(payment.received)));
+            excess = offRound2(offPositive(payment.excess));
         }
         // Advance is compulsory (seller's advance ON), as in online booking. Not when Booking Mode is OFF (no advance there).
         // Edit: an advance already taken stays enough, also when the new total is higher.
@@ -2306,6 +2308,8 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
                 payMode: isMix ? 'Mix' : mode,
                 // Date & time of the last amount received (a new amount now = now; otherwise as it was).
                 ...(received > receivedBefore ? { lastPaidAt: new Date() } : (editing?.offlineBill?.lastPaidAt ? { lastPaidAt: editing.offlineBill.lastPaidAt } : {})),
+                // Amount given more than the total (Excess Amount): added up, as on the bill.
+                ...(excess > 0 || Number(editing?.offlineBill?.excess) > 0 ? { excess: offRound2((Number(editing?.offlineBill?.excess) || 0) + excess) } : {}),
                 // New total less than received: the extra is returned to the customer by the seller.
                 ...(Number(editing?.offlineBill?.returned) > 0 || receivedBefore > grandTotal ? { returned: offRound2((Number(editing?.offlineBill?.returned) || 0) + Math.max(0, receivedBefore - grandTotal)) } : {}),
             },
@@ -2317,7 +2321,10 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
             await editing.save();
             return handleResponse(res, 200, 'Offline booking updated', editing);
         }
-        const booking = await EventBooking.create({ ...values, bookingId: `EVT-${Date.now()}` });
+        // Same Invoice No. as on the bill made with Generate Bill (if it is free); otherwise a new one.
+        const wantedNo = String(req.body?.invoiceNo || '').trim();
+        const bookingId = /^EVT-\d{13}$/.test(wantedNo) && !(await EventBooking.exists({ bookingId: wantedNo })) ? wantedNo : `EVT-${Date.now()}`;
+        const booking = await EventBooking.create({ ...values, bookingId });
         return handleResponse(res, 201, 'Offline booking saved', booking);
     } catch (error) {
         console.error('Offline booking save error:', error);

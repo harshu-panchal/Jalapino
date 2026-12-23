@@ -109,7 +109,6 @@ const eventNavItems = [
   { label: "Advance Bookings", path: "/seller/advance-bookings", icon: HiOutlineCalendar },
   { label: "Bookings", path: "/seller/booking-management", icon: HiOutlineClipboardDocumentList },
   { label: "Reservations", path: "/seller/reservations", icon: HiOutlineClipboardDocumentList },
-  { label: "Calendar", path: "/seller/calendar", icon: HiOutlineCalendar },
   { label: "Messages", path: "/seller/chat-inbox", icon: HiOutlineChatBubbleLeftRight },
   { label: "Customizations", path: "/seller/customizations", icon: HiOutlineClipboardDocumentList },
   { label: "Video Plans", path: "/seller/video-subscriptions", icon: HiOutlineVideoCamera },
