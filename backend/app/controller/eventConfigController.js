@@ -57,7 +57,7 @@ export const getProductColors = async (req, res) => {
 
 export const getCities = async (req, res) => {
     try {
-        const cities = await City.find({ isActive: true }).select('state cityName readinessStatus retailEnabled planMyEventEnabled wholesaleEnabled').sort({ state: 1, cityName: 1 });
+        const cities = await City.find({ isActive: true }).select('state cityName readinessStatus retailEnabled planMyEventEnabled wholesaleEnabled bookingMode').sort({ state: 1, cityName: 1 });
         return handleResponse(res, 200, 'Cities fetched successfully', cities);
     } catch (error) {
         return handleResponse(res, 500, 'Failed to fetch cities');
@@ -108,6 +108,23 @@ export const getEventCategories = async (req, res) => {
                 businessRules: rules || {}
             };
         });
+
+        // Customer app (Plan My Event): with the customer's location, only categories that have a seller
+        // available there (same seller + location rule as the seller list). No location sent = all, as before.
+        const { location, lat, lng } = req.query || {};
+        if ((location || (lat && lng)) && req.query?.offline !== '1') {
+            const { getPlanMyEventSellerQuery, getPlanMyEventLocationCondition } = await import('./eventSellerController.js');
+            const Seller = (await import('../models/seller.js')).default;
+            const locationCondition = await getPlanMyEventLocationCondition({ location: location ? String(location) : '', lat, lng });
+            const visible = await Promise.all(categoriesWithForms.map(async (cat) => {
+                const reg = new RegExp(String(cat.name || '').replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&"), "i");
+                const query = getPlanMyEventSellerQuery(false);
+                query.$and.push({ $or: [{ serviceCategories: { $in: [String(cat._id)] } }, ...(cat.name ? [{ category: reg }, { mainProducts: reg }] : [])] });
+                if (locationCondition) query.$and.push(locationCondition);
+                return Boolean(await Seller.exists(query));
+            }));
+            return handleResponse(res, 200, 'Event categories fetched successfully', categoriesWithForms.filter((cat, i) => visible[i]));
+        }
 
         return handleResponse(res, 200, 'Event categories fetched successfully', categoriesWithForms);
     } catch (error) {

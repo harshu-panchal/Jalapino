@@ -83,6 +83,38 @@ export const addBillNotes = (doc, notes, y) => {
     return yy;
 };
 
+// Offline booking bill: every amount received with its payment mode and date & time (DB). Returns the new y (same y when there is none).
+export const addPaymentHistory = (doc, history, y) => {
+    const rows = (Array.isArray(history) ? history : []).filter(p => Number(p?.amount) > 0);
+    if (!rows.length) return y;
+    const W = doc.internal.pageSize.getWidth();
+    const H = doc.internal.pageSize.getHeight();
+    const M = 14;
+    const modeName = { Cash: 'Cash', UPI: 'Physical Payment UPI', Online: 'Online (Razorpay)' };
+    const x = [M + 2, M + 12, M + 62, W - M - 2]; // #, Date & Time, Payment Mode, Amount
+    let yy = y + 6;
+    if (yy + 16 > H - 16) { doc.addPage(); yy = 16; }
+    doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+    doc.text('PAYMENT HISTORY', M + 2, yy); yy += 5;
+    const head = () => {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+        doc.text('#', x[0], yy); doc.text('Date & Time', x[1], yy); doc.text('Payment Mode', x[2], yy); doc.text('Amount', x[3], yy, { align: 'right' });
+        doc.setDrawColor(200, 200, 200); doc.line(M + 2, yy + 1.5, W - M - 2, yy + 1.5); yy += 5.5;
+        doc.setFont('helvetica', 'normal');
+    };
+    head();
+    rows.forEach((p, i) => {
+        if (yy > H - 16) { doc.addPage(); yy = 16; head(); }
+        const at = p.at ? new Date(p.at) : null;
+        doc.text(String(i + 1), x[0], yy);
+        doc.text(at && !Number.isNaN(at.getTime()) ? at.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '-', x[1], yy);
+        doc.text(modeName[p.mode] || String(p.mode || '-'), x[2], yy);
+        doc.text(`Rs. ${(Math.round(Number(p.amount) * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, x[3], yy, { align: 'right' });
+        yy += 4.8;
+    });
+    return yy;
+};
+
 // Offline booking bill: seller's signature (Profile, DB) at the bottom right with "AUTHORISED SIGNATORY FOR <shop>".
 // Returns the new y (same y when there is no signature).
 export const addBillSignature = async (doc, url, shopName, y) => {
@@ -455,7 +487,7 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             // Offline booking: received mode wise, same rule as the seller's bill (backend getOfflineBookingPayment).
             const withSeller = Math.min(paid, r2(booking.codAmountCollected));
             const upi = getOfflineUpiPart(booking);
-            const paidRows = [['Cash', 'Paid in Cash', r2(withSeller - upi)], ['Physical Payment', 'Physical Payment', upi], ['Online', 'Paid Online', r2(paid - withSeller)]].filter(([, , v]) => v > 0);
+            const paidRows = [['Cash', 'Paid in Cash', r2(withSeller - upi)], ['Physical Payment UPI', 'Physical Payment UPI', upi], ['Online', 'Paid Online', r2(paid - withSeller)]].filter(([, , v]) => v > 0);
             sumRow('Payment Status', paid >= total ? 'Paid' : 'Partially Paid');
             sumRow(paidRows.length > 1 ? 'Received' : `Received (${paidRows[0][0]})`, money(paid));
             if (paidRows.length > 1) paidRows.forEach(([, label, value]) => sumRow(label, money(value)));
@@ -491,6 +523,7 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
         y = Math.max(yr, yl);
         // Seller's offline bill: signature at the bottom (Profile, DB)
         if (sellerCopy && ob) {
+            y = addPaymentHistory(doc, booking.paymentHistory, y);
             y = addBillNotes(doc, seller.billNotes, y);
             y = await addBillSignature(doc, seller.signatureImage, companyName, y);
         }

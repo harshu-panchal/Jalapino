@@ -11,7 +11,7 @@ import axiosInstance from '@core/api/axios';
 import { useSettings } from '@core/context/SettingsContext';
 import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
-import { addProductCoverPages, addBillLogo, addBillSignature, addBillNotes } from '@/shared/utils/eventBillPdf';
+import { addProductCoverPages, addBillLogo, addBillSignature, addBillNotes, addPaymentHistory } from '@/shared/utils/eventBillPdf';
 import OfflineQuotationList, { OFFLINE_QUOTATION_REF_KEY, OFFLINE_BOOKING_EDIT_KEY, readQuotationRef, readBookingEdit, toProductsDraft } from './OfflineQuotationList';
 
 const CHECKOUT_STATE_KEY = 'jalapino_plan_event_checkout';
@@ -276,7 +276,7 @@ const EventCheckoutPage = () => {
     // Received Amount payment mode (Cash / Online; Mix only when the admin turned Mix ON).
     const [billPayMode, setBillPayMode] = useState(() => (['Online', 'UPI'].includes(savedBill?.payMode) ? savedBill.payMode : 'Cash'));
     // Payment buttons / list: only what the admin allowed for this seller.
-    const billPayModes = [cashAllowed && ['Cash', 'Cash'], upiAllowed && ['UPI', 'Physical Payment'], razorpayAllowed && ['Online', 'Online (Razorpay)']].filter(Boolean);
+    const billPayModes = [cashAllowed && ['Cash', 'Cash'], upiAllowed && ['UPI', 'Physical Payment UPI'], razorpayAllowed && ['Online', 'Online (Razorpay)']].filter(Boolean);
     const billPayModeShown = billPayModes.some(([m]) => m === billPayMode) ? billPayMode : (billPayModes[0]?.[0] || 'Cash');
     const [receivedOpen, setReceivedOpen] = useState(true);
     // Online part is collected with Razorpay (admin account); then the booking is saved in the DB (bookingSource OFFLINE).
@@ -290,7 +290,7 @@ const EventCheckoutPage = () => {
     };
     const billBalance = round2(billGrandTotal - billReceived);
     // Saved booking: how it was paid (from the DB), e.g. "Cash" or "Cash + Razorpay".
-    const savedPayText = [['Cash', savedBooking?.paid?.cash], ['Physical Payment', savedBooking?.paid?.upi], ['Online', savedBooking?.paid?.online]].filter(([, v]) => Number(v) > 0).map(([label]) => label).join(' + ');
+    const savedPayText = [['Cash', savedBooking?.paid?.cash], ['Physical Payment UPI', savedBooking?.paid?.upi], ['Online', savedBooking?.paid?.online]].filter(([, v]) => Number(v) > 0).map(([label]) => label).join(' + ');
     // Advance is compulsory (seller's advance ON), as in online booking; an advance already taken stays enough on Edit.
     const billMinimum = !advanceAllowed ? 0 : (billReceivedBefore > 0 ? Math.min(billAdvance, billReceivedBefore) : billAdvance);
     const advanceMissing = () => {
@@ -327,8 +327,43 @@ const EventCheckoutPage = () => {
     const [billReady, setBillReady] = useState(false);
     const billShown = billReady || Boolean(savedBooking) || Boolean(payLink) || Boolean(rzpPaid);
     const billCardRef = useRef(null);
-    // Invoice No. made on the first Generate Bill (nothing saved yet); after the payment the booking is saved with this same number.
-    const [billInvoiceNo, setBillInvoiceNo] = useState(() => (isOfflineBooking ? String(state?.offlineInvoiceNo || '') : ''));
+    // Generate Bill: the booking is saved as Requested (no payment) and shows in Event Reservations; the payment updates this same booking.
+    // Kept on this device (seller + customer mobile) until the payment, so Edit / refresh does not make a second booking.
+    const requestedKey = `jalapino_offline_requested_${selectedSeller?._id || 'seller'}`;
+    const [requestedBooking, setRequestedBooking] = useState(() => {
+        if (!isOfflineBooking || state?.offlineSavedBooking || bookingEdit?._id) return null;
+        try {
+            const r = JSON.parse(sessionStorage.getItem(requestedKey) || 'null');
+            return r?._id && r.mobile === String(offlineCustomer?.mobile || '') ? r : null;
+        } catch { return null; }
+    });
+    const requestedRef = useRef(requestedBooking); // latest value for the save body
+    const requestSaving = useRef(null); // Generate Bill request still saving: the payment waits for it (no second booking)
+    const keepRequested = (r) => {
+        requestedRef.current = r;
+        setRequestedBooking(r);
+        try { if (r) sessionStorage.setItem(requestedKey, JSON.stringify(r)); else sessionStorage.removeItem(requestedKey); } catch { /* storage blocked */ }
+    };
+    // Invoice No. made on the first Generate Bill; after the payment the booking keeps this same number.
+    const [billInvoiceNo, setBillInvoiceNo] = useState(() => (isOfflineBooking ? String(requestedBooking?.bookingId || state?.offlineInvoiceNo || '') : ''));
+    const saveRequested = async () => {
+        const send = (r) => axiosInstance.post('/seller/offline-bookings', { ...getBookingBody(null), requestOnly: true, ...(r ? { editBookingId: r._id, payment: { ...getBookingBody(null).payment, receivedBefore: 0, totalBefore: r.total } } : { editBookingId: undefined }) });
+        try {
+            let res;
+            const before = requestedRef.current;
+            try { res = await send(before); } catch (error) {
+                // The earlier requested booking is not there any more (cancelled / removed): a new one is made.
+                if (!before || ![400, 404].includes(error?.response?.status) || /Payment is already received|changed after this page/.test(error?.response?.data?.message || '')) throw error;
+                res = await send(null);
+            }
+            const booking = res?.data?.result;
+            if (!booking?._id) throw new Error('Could not save the booking');
+            keepRequested({ _id: booking._id, bookingId: booking.bookingId, total: Number(booking.totalAmount) || 0, mobile: String(offlineCustomer?.mobile || '') });
+            setBillInvoiceNo(booking.bookingId);
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || 'Could not save the booking request');
+        }
+    };
     const showBill = () => {
         if (isOfflineBooking && !savedBooking && !bookingEdit?._id && !billInvoiceNo) {
             const no = `EVT-${Date.now()}`;
@@ -341,6 +376,9 @@ const EventCheckoutPage = () => {
         }
         setBillReady(true);
         setTimeout(() => billCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+        if (isOfflineBooking && !savedBooking && !bookingEdit?._id) {
+            requestSaving.current = saveRequested().finally(() => { requestSaving.current = null; });
+        }
     };
     const billLocked = Boolean(rzpPaid) || Boolean(savedBooking) || payLinkMatches;
     const createPayLink = async () => {
@@ -348,6 +386,7 @@ const EventCheckoutPage = () => {
         if (advanceMissing()) return;
         setPayLinkLoading(true);
         try {
+            if (requestSaving.current) await requestSaving.current; // the link pays the same requested booking
             const res = await axiosInstance.post('/seller/offline-bookings/razorpay/link', { amount: billOnlineDue, name: offlineCustomer?.name || '', mobile: offlineCustomer?.mobile || '', booking: getBookingBody(null) });
             if (!res?.data?.result?.url) throw new Error('Could not create the payment link');
             setPayLink(res.data.result);
@@ -443,8 +482,8 @@ const EventCheckoutPage = () => {
     };
     // Data to save the booking (also kept with a payment link, so it can be saved when the customer pays later).
     const getBookingBody = (razorpay) => ({
-        editBookingId: bookingEdit?._id || undefined,
-        invoiceNo: !bookingEdit?._id && billInvoiceNo ? billInvoiceNo : undefined, // same Invoice No. as shown on the bill
+        editBookingId: bookingEdit?._id || requestedRef.current?._id || undefined,
+        invoiceNo: !bookingEdit?._id && !requestedRef.current?._id && billInvoiceNo ? billInvoiceNo : undefined, // same Invoice No. as shown on the bill
         eventDetailsOff: offlineEventDetailsOff,
         offlineCustomer,
         // Booking Mode OFF: no event type / date / time / remarks / event details are saved.
@@ -460,12 +499,13 @@ const EventCheckoutPage = () => {
         bill: { charges: billCharges, discount: billDiscount, tcs: billTcs, roundOff: billRoundOff, remarks: billRemarks, grandTotal: billGrandTotal },
         payment: { udhar: billUdharOn && !billIsAdvance && !billIsKeep, advance: billIsAdvance, keep: billIsKeep, received: billReceived, excess: billExcessAmount, mode: billPayModeShown, mix: billMixOn, cash: billMixCash, upi: billMixUpi, razorpay,
             // Update: what this page was opened with (the server checks that nothing changed since).
-            ...(bookingEdit?._id ? { receivedBefore: billReceivedBefore, totalBefore: bookingEdit.total } : {}) },
+            ...(bookingEdit?._id ? { receivedBefore: billReceivedBefore, totalBefore: bookingEdit.total } : (requestedRef.current?._id ? { receivedBefore: 0, totalBefore: requestedRef.current.total } : {})) },
     });
     // Bill (Generate / Download / Print) = the booking is saved once in the DB; later clicks use the same booking.
     const ensureOfflineBookingSaved = async () => {
         if (savedBooking) return savedBooking;
         if (savingRef.current) return null;
+        if (requestSaving.current) await requestSaving.current; // same requested booking gets the payment
         if (advanceMissing()) return null;
         if (payLink && !payLinkMatches) { toast.error(payLink.paymentId ? `₹${fmt2(payLink.amount)} is already received with the payment link. Please keep the online amount ₹${fmt2(payLink.amount)}.` : 'The payment link is for a different amount. Please cancel the link first.'); return null; }
         if (!rzpOk) { toast.error(`Please collect the online amount ₹${fmt2(billOnlineDue)} with Razorpay first.`); return null; }
@@ -478,6 +518,7 @@ const EventCheckoutPage = () => {
             const savedRef = { _id: booking._id, bookingId: booking.bookingId, createdAt: booking.createdAt, total: Number(booking.totalAmount) || 0, balance: Number(booking.offlineBill?.balance) || 0, paid: { cash: Number(booking.offlineBill?.cash) || 0, upi: Number(booking.offlineBill?.upi) || 0, online: Number(booking.offlineBill?.online) || 0 }, razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean), lastPaidAt: booking.offlineBill?.lastPaidAt || null, excess: Number(booking.offlineBill?.excess) || 0 };
             setSavedBooking(savedRef);
             setPayLink(null);
+            keepRequested(null); // paid: no longer a request
             try {
                 // Next offline booking starts fresh; a refresh of this page won't save it twice.
                 sessionStorage.removeItem(OFFLINE_BOOKING_EDIT_KEY);
@@ -929,12 +970,12 @@ const EventCheckoutPage = () => {
             if (!isQuote) {
                 // Cash + online together (Mix, or an edited bill whose first part was paid online) -> both shown.
                 const paid = savedForBill?.paid || (preview ? paidBefore : billPaidParts); // before the payment: only what is received already
-                const paidRows = [['Cash', 'Paid in Cash', paid.cash], ['UPI', 'Physical Payment', paid.upi], ['Online', 'Paid Online', paid.online]].filter(([, , v]) => Number(v) > 0);
+                const paidRows = [['Cash', 'Paid in Cash', paid.cash], ['UPI', 'Physical Payment UPI', paid.upi], ['Online', 'Paid Online', paid.online]].filter(([, , v]) => Number(v) > 0);
                 const splitPaid = (!preview && billMixOn) || paidRows.length > 1;
                 const receivedNow = savedForBill?.paid ? Math.min(billGrandTotal, round2(Number(paid.cash || 0) + Number(paid.upi || 0) + Number(paid.online || 0))) : (preview ? billReceivedBefore : billReceived);
                 balanceNow = round2(billGrandTotal - receivedNow);
                 sumRow('Payment Status', getPayStatusText(receivedNow));
-                sumRow(splitPaid ? 'Received' : `Received (${(paidRows[0]?.[0] || billPayModeShown).replace('UPI', 'Physical Payment')})`, money(receivedNow));
+                sumRow(splitPaid ? 'Received' : `Received (${(paidRows[0]?.[0] || billPayModeShown).replace('UPI', 'Physical Payment UPI')})`, money(receivedNow));
                 if (splitPaid) paidRows.forEach(([, label, value]) => sumRow(label, money(value)));
                 const razorpayRefs = savedForBill?.razorpayRefs?.length ? savedForBill.razorpayRefs : (preview ? [] : [rzpPaid?.razorpay_payment_id].filter(Boolean));
                 razorpayRefs.forEach(ref => sumRow('Razorpay Ref', String(ref)));
@@ -962,7 +1003,9 @@ const EventCheckoutPage = () => {
                 const r = doc.splitTextToSize(billRemarks.trim(), 80);
                 doc.text(r, lx, yl); yl += r.length * 4.5;
             }
-            if (billImages) await addBillSignature(doc, billImages.signatureImage, selectedSeller?.shopName || selectedSeller?.name || '', addBillNotes(doc, billImages.billNotes, Math.max(yr, yl)));
+            // Payment history (each amount received: mode, date & time) from the DB, for the saved booking.
+            const payHistory = billImages && savedForBill?._id ? await axiosInstance.get(`/seller/offline-bookings/${savedForBill._id}/payment`).then(r => r?.data?.result?.paymentHistory || []).catch(() => []) : [];
+            if (billImages) await addBillSignature(doc, billImages.signatureImage, selectedSeller?.shopName || selectedSeller?.name || '', addBillNotes(doc, billImages.billNotes, addPaymentHistory(doc, payHistory, Math.max(yr, yl))));
 
             // Each product's main cover photo after the bill / quotation: only when Booking Mode is ON.
             if (isOfflineBooking && !offlineEventDetailsOff) {
@@ -1667,7 +1710,7 @@ const EventCheckoutPage = () => {
                                         <span className="min-w-0 font-bold text-slate-800">Received Amount{savedPayText ? ` (${savedPayText})` : ''}</span>
                                         <span className="shrink-0 font-black text-slate-800">₹{fmt2(billReceived)}</span>
                                     </div>
-                                    {savedPayText.includes(' + ') && [['Paid in Cash', savedBooking.paid?.cash], ['Physical Payment', savedBooking.paid?.upi], ['Paid Online', savedBooking.paid?.online]].filter(([, v]) => Number(v) > 0).map(([label, v]) => (
+                                    {savedPayText.includes(' + ') && [['Paid in Cash', savedBooking.paid?.cash], ['Physical Payment UPI', savedBooking.paid?.upi], ['Paid Online', savedBooking.paid?.online]].filter(([, v]) => Number(v) > 0).map(([label, v]) => (
                                         <div key={label} className="flex justify-between gap-3 pl-3 text-sm text-slate-600"><span>{label}</span><span className="shrink-0 font-semibold">₹{fmt2(v)}</span></div>
                                     ))}
                                     {(savedBooking.razorpayRefs || []).map(ref => (
@@ -1778,7 +1821,7 @@ const EventCheckoutPage = () => {
                             {/* Physical Payment: the seller's own QR / UPI ID */}
                             {!billMixOn && billUpiDue > 0 && !savedBooking && (
                                 <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-center">
-                                    <p className="text-sm font-bold text-slate-800">Collect ₹{fmt2(billUpiDue)} by Physical Payment</p>
+                                    <p className="text-sm font-bold text-slate-800">Collect ₹{fmt2(billUpiDue)} by Physical Payment UPI</p>
                                     {upiSeller?.paymentQrCode && <img src={upiSeller.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 rounded-xl border border-slate-200 bg-white object-contain" />}
                                     {upiSeller?.paymentUpiId && <p className="break-all text-xs text-slate-600">UPI ID: <b>{upiSeller.paymentUpiId}</b></p>}
                                     <p className="text-[11px] text-slate-500">{upiSeller?.paymentQrCode || upiSeller?.paymentUpiId ? 'Check that the payment is received, then click the green button below.' : 'Please add your QR code or UPI ID in Profile.'}</p>
@@ -1806,7 +1849,7 @@ const EventCheckoutPage = () => {
                                             </div>
                                             {upiAllowed && (
                                             <div className="flex items-center gap-2">
-                                                <span className="flex-1 text-sm text-slate-600">Physical Payment</span>
+                                                <span className="flex-1 text-sm text-slate-600">Physical Payment UPI</span>
                                                 <div className="relative w-24 sm:w-28">
                                                     <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
                                                     <input type="number" min="0" step="0.01" inputMode="decimal" value={billMix.upi || ''} onChange={(e) => setBillMix(prev => ({ ...prev, upi: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
@@ -1823,7 +1866,7 @@ const EventCheckoutPage = () => {
                             )}
                             {billMixOn && billUpiDue > 0 && !savedBooking && (
                                 <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-center">
-                                    <p className="text-sm font-bold text-slate-800">Collect ₹{fmt2(billUpiDue)} by Physical Payment</p>
+                                    <p className="text-sm font-bold text-slate-800">Collect ₹{fmt2(billUpiDue)} by Physical Payment UPI</p>
                                     {upiSeller?.paymentQrCode && <img src={upiSeller.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-48 w-48 rounded-xl border border-slate-200 bg-white object-contain" />}
                                     {upiSeller?.paymentUpiId && <p className="break-all text-xs text-slate-600">UPI ID: <b>{upiSeller.paymentUpiId}</b></p>}
                                     <p className="text-[11px] text-slate-500">{upiSeller?.paymentQrCode || upiSeller?.paymentUpiId ? (billOnlineDue > 0 ? 'Check that the payment is received before the online payment.' : 'Check that the payment is received, then click the green button below.') : 'Please add your QR code or UPI ID in Profile.'}</p>
@@ -1885,9 +1928,16 @@ const EventCheckoutPage = () => {
                                     <span className="block whitespace-pre-line break-words text-[11px] font-medium text-rose-600">Reason: {savedBooking.cancelReason}</span>
                                 </div>
                             )}
+                            {/* Before the payment (Generate Bill done): the booking is saved as Requested; the Event ID opens it in Event Reservations */}
+                            {!savedBooking && !bookingEdit?._id && billInvoiceNo && (
+                                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-700">
+                                    Booking <button type="button" onClick={() => navigate(requestedBooking?._id ? `/seller/reservations?id=${requestedBooking._id}` : '/seller/reservations')} title="Open in Event Reservations" className="break-all font-bold text-indigo-700 underline">{billInvoiceNo}</button> requested (Offline)
+                                    <span className="block text-[11px] font-medium text-amber-600">Take the payment to confirm it.</span>
+                                </div>
+                            )}
                             {savedBooking && !savedBooking.cancelled && (
                                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-700">
-                                    ✓ Booking <button type="button" onClick={() => navigate(`/seller/reservations?id=${savedBooking._id}`)} title="Open in Event Reservations" className="break-all font-bold text-indigo-700 underline">{savedBooking.bookingId}</button> saved (Offline)
+                                    ✓ Booking <button type="button" onClick={() => navigate(`/seller/reservations?id=${savedBooking._id}`)} title="Open in Event Reservations" className="break-all font-bold text-indigo-700 underline">{savedBooking.bookingId}</button> confirmed (Offline)
                                     <span className="block text-[11px] font-medium text-emerald-600">It will appear in Dashboard, Event Requests and Sales Report.</span>
                                 </div>
                             )}
@@ -1901,8 +1951,8 @@ const EventCheckoutPage = () => {
                     {payConfirm && needsPayConfirm && createPortal(
                         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4 md:left-72" data-lenis-prevent data-lenis-prevent-touch>
                             <div role="dialog" aria-modal="true" className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-                                <h3 className="text-base font-bold text-slate-800">Are you sure to pay by {billUpiDue > 0 && billPayNow - billUpiDue > 0 ? 'Cash (COD) + Physical Payment' : (billUpiDue > 0 ? 'Physical Payment' : 'Cash (COD)')}?</h3>
-                                <p className="text-sm text-slate-700">Payment of <b>₹{fmt2(billPayNow)}</b> received in <b>{billUpiDue > 0 && billPayNow - billUpiDue > 0 ? `Cash ₹${fmt2(billPayNow - billUpiDue)} + Physical Payment ₹${fmt2(billUpiDue)}` : (billUpiDue > 0 ? 'Physical Payment' : 'Cash')}</b>.{billBalance > 0 ? <> Balance after this payment: <b>₹{fmt2(billBalance)}</b>.</> : ''}</p>
+                                <h3 className="text-base font-bold text-slate-800">Are you sure to pay by {billUpiDue > 0 && billPayNow - billUpiDue > 0 ? 'Cash (COD) + Physical Payment UPI' : (billUpiDue > 0 ? 'Physical Payment UPI' : 'Cash (COD)')}?</h3>
+                                <p className="text-sm text-slate-700">Payment of <b>₹{fmt2(billPayNow)}</b> received in <b>{billUpiDue > 0 && billPayNow - billUpiDue > 0 ? `Cash ₹${fmt2(billPayNow - billUpiDue)} + Physical Payment UPI ₹${fmt2(billUpiDue)}` : (billUpiDue > 0 ? 'Physical Payment UPI' : 'Cash')}</b>.{billBalance > 0 ? <> Balance after this payment: <b>₹{fmt2(billBalance)}</b>.</> : ''}</p>
                                 <label className="block text-xs font-semibold text-slate-600">Enter OTP <b>1234</b> to confirm this payment.
                                     <input type="text" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus value={payConfirmCode} onChange={(e) => setPayConfirmCode(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="● ● ● ●" className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center text-lg font-bold tracking-[0.5em] text-slate-800 outline-none focus:border-indigo-500" />
                                 </label>

@@ -35,9 +35,10 @@ export const eventConfigApi = {
     },
 
     // Get all active event categories with their preference forms
-    getEventCategories: async () => {
+    // params (optional): { location, lat, lng } -> only categories with a seller in that location
+    getEventCategories: async (params) => {
         try {
-            const response = await axiosInstance.get('/event-config/categories');
+            const response = await axiosInstance.get('/event-config/categories', params ? { params } : undefined);
             return response.data?.results || response.data?.data || response.data || [];
         } catch (error) {
             console.error('Error fetching event categories:', error);
