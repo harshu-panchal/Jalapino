@@ -259,6 +259,14 @@ export const getSellerProfile = async (req, res) => {
       console.error("GST turnover check failed:", gstError.message);
     }
 
+    // City Management: Plan My Event booking mode of the seller's city (Online only -> no Offline Booking).
+    try {
+      const { getCityBookingMode } = await import("./adminCityController.js");
+      seller.cityBookingMode = await getCityBookingMode(seller.city, seller.state);
+    } catch (cityError) {
+      console.error("City booking mode check failed:", cityError.message);
+    }
+
     return handleResponse(
       res,
       200,

@@ -219,7 +219,8 @@ const SellerRoutes = () => {
   }
 
   // Admin "Booking Access": Offline Booking only for Offline / Both.
-  const canOfflineBooking = ['offline', 'both'].includes(user?.bookingMode);
+  // City Management: city set to Online only -> no Offline Booking.
+  const canOfflineBooking = ['offline', 'both'].includes(user?.bookingMode) && user?.cityBookingMode !== 'online';
   if (!canOfflineBooking) {
     activeNavItems = activeNavItems.filter(item => !['Offline Booking'].includes(item.label));
   }

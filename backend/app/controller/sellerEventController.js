@@ -490,10 +490,14 @@ export const confirmCODPayment = async (req, res) => {
             if (offlineMode === 'PHYSICAL') {
                 const Seller = (await import('../models/seller.js')).default;
                 const seller = await Seller.findById(sellerId).select('physicalPaymentOfflineEnabled').lean();
-                if (!seller?.physicalPaymentOfflineEnabled) return handleResponse(res, 400, 'Physical Payment is not allowed for this seller');
+                if (!seller?.physicalPaymentOfflineEnabled) return handleResponse(res, 400, 'Physical Payment UPI is not allowed for this seller');
             }
             offlineUpi = Math.round((getOfflineUpiPart(booking) + (offlineMode === 'PHYSICAL' ? codPart : 0)) * 100) / 100;
         }
+        // Offline booking: this amount in the payment history (mode, amount, date & time) for the bill.
+        const offlinePayLog = booking.bookingSource === 'OFFLINE' && booking.offlineBill && codPart > 0
+            ? [...(await import('./eventBookingController.js')).getOfflinePaymentLog(booking), { mode: offlineMode === 'PHYSICAL' || (!offlineMode && booking.paymentMode === 'PHYSICAL' && booking.physicalPaymentRef) ? 'UPI' : 'Cash', amount: codPart, at: new Date() }]
+            : null;
         if (codPart > 0) {
             booking.amountPaid = Math.round(((Number(booking.amountPaid) || 0) + codPart) * 100) / 100;
             booking.codAmountCollected = Math.round(((Number(booking.codAmountCollected) || 0) + codPart) * 100) / 100;
@@ -506,7 +510,7 @@ export const confirmCODPayment = async (req, res) => {
         }
         // Offline booking: date & time of this amount received (bill / PDF).
         if (booking.bookingSource === 'OFFLINE' && booking.offlineBill && codPart > 0) {
-            booking.offlineBill = { ...booking.offlineBill, lastPaidAt: new Date() };
+            booking.offlineBill = { ...booking.offlineBill, lastPaidAt: new Date(), payments: offlinePayLog };
             booking.markModified('offlineBill');
         }
         if (!booking.refundBaseEventDate) {
@@ -533,7 +537,7 @@ export const confirmCODPayment = async (req, res) => {
                     userId: booking.customer,
                     bookingId: booking._id,
                     message: offlineMode
-                        ? `${offlineMode === 'PHYSICAL' ? 'Physical' : 'Cash'} payment of ₹${codPart.toLocaleString('en-IN')} for booking ${booking.bookingId} has been received by the seller.`
+                        ? `${offlineMode === 'PHYSICAL' ? 'Physical Payment UPI' : 'Cash payment'} of ₹${codPart.toLocaleString('en-IN')} for booking ${booking.bookingId} has been received by the seller.`
                         : booking.paymentMode === 'PHYSICAL'
                         // QR payment verified by the seller (same save, different text).
                         ? `Your QR payment of ₹${codPart.toLocaleString('en-IN')} (UTR: ${booking.physicalPaymentRef || '-'}) for booking ${booking.bookingId} was verified by the seller. Your booking is confirmed.${total - (Number(booking.amountPaid) || 0) > 0 ? ` Balance due: ₹${Math.max(0, total - (Number(booking.amountPaid) || 0)).toLocaleString('en-IN')}.` : ''}`

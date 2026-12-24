@@ -1162,7 +1162,7 @@ const SellerProfile = () => {
                   <div className="space-y-3">
                     <div className="flex items-center gap-2">
                       <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
-                        Physical Payment
+                        Physical Payment UPI
                       </label>
                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
                         Enabled by Admin

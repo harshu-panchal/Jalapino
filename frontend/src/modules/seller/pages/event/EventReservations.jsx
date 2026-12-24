@@ -4,7 +4,7 @@ import { sellerEventApi } from '../../services/sellerEventApi';
 import CircularProgress from '@mui/material/CircularProgress';
 import { motion, AnimatePresence } from 'framer-motion';
 import Dialog from '@mui/material/Dialog';
-import { HiOutlineCheck, HiOutlineXMark, HiOutlineCalendarDays, HiOutlineUserGroup, HiOutlineMapPin, HiOutlineClock, HiOutlineCamera, HiOutlineVideoCamera } from 'react-icons/hi2';
+import { HiOutlineCheck, HiOutlineXMark, HiOutlineCalendarDays, HiOutlineUserGroup, HiOutlineMapPin, HiOutlineClock, HiOutlineCamera, HiOutlineVideoCamera, HiChevronLeft, HiChevronRight } from 'react-icons/hi2';
 import axiosInstance from '@core/api/axios';
 import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
@@ -209,6 +209,7 @@ const EventReservations = () => {
     const [loadingResId, setLoadingResId] = useState(null);
     const [filter, setFilter] = useState('all');
     const [filterDate, setFilterDate] = useState(''); // Calendar button: only bookings of this date (YYYY-MM-DD)
+    const [calMonth, setCalMonth] = useState(null); // Calendar popup (Event Calendar design): month shown; null = closed
     const [searchParams] = useSearchParams();
 
     // Restore modal state from URL or session storage on initial load
@@ -455,7 +456,7 @@ const EventReservations = () => {
     // Balance save buttons. Offline booking: Cash, and Physical Payment when the admin turned 'Physical Payment (Offline)' ON.
     // Online booking: one "Save COD Paid" button.
     const getBalanceButtons = (res) => (res.bookingSource !== 'OFFLINE' ? [['Save COD Paid', undefined]]
-        : sellerUser?.physicalPaymentOfflineEnabled ? [['Save Cash Paid', 'CASH'], ['Save Physical Payment', 'PHYSICAL']]
+        : sellerUser?.physicalPaymentOfflineEnabled ? [['Save Cash Paid', 'CASH'], ['Save Physical Payment UPI', 'PHYSICAL']]
             : [['Save COD Paid', 'CASH']]);
 
     const getPaymentBadge = (res) => {
@@ -539,11 +540,10 @@ const EventReservations = () => {
                 
                 <div className="flex gap-2 bg-white p-1 rounded-xl shadow-sm border border-slate-200 overflow-x-auto w-full sm:w-auto">
                     {/* Calendar: pick a date -> only that date's bookings (with the status tab below) */}
-                    <label className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${filterDate ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+                    <button type="button" onClick={() => { const d = filterDate ? new Date(`${filterDate}T00:00:00`) : new Date(); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${filterDate ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`} aria-label="Filter by date">
                         <HiOutlineCalendarDays className="w-4 h-4 shrink-0" />
                         {filterDate ? formatResDate(filterDate) : 'Calendar'}
-                        <input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch { /* not supported */ } }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="Filter by date" />
-                    </label>
+                    </button>
                     {filterDate && (
                         <button type="button" onClick={() => setFilterDate('')} className="shrink-0 px-2 py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-500 hover:bg-slate-100" aria-label="Clear date">✕</button>
                     )}
@@ -564,6 +564,100 @@ const EventReservations = () => {
                     ))}
                 </div>
             </div>
+
+            {/* Calendar popup (same design as Event Calendar, without Blocked): click a date -> only that date's bookings */}
+            {calMonth && (() => {
+                const y = calMonth.getFullYear(), m = calMonth.getMonth();
+                const daysInMonth = new Date(y, m + 1, 0).getDate();
+                const firstDayOfMonth = new Date(y, m, 1).getDay();
+                const today = new Date(); today.setHours(0, 0, 0, 0);
+                const byDay = {};
+                reservations.forEach(r => {
+                    [...new Set([r.eventDate, ...(r.multipleEvents || []).map(e => e?.date)].map(toDayKey).filter(Boolean))].forEach(k => { (byDay[k] = byDay[k] || []).push(r); });
+                });
+                const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+                const days = [];
+                for (let i = 0; i < firstDayOfMonth; i++) days.push(<div key={`blank-${i}`} className="bg-transparent"></div>);
+                for (let d = 1; d <= daysInMonth; d++) {
+                    const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    const dayReservations = byDay[key] || [];
+                    const isPast = new Date(y, m, d) < today;
+                    const isSelected = filterDate === key;
+                    days.push(
+                        <div
+                            key={`day-${d}`}
+                            onClick={() => { setFilterDate(key); setCalMonth(null); }}
+                            className={`aspect-square sm:aspect-auto sm:min-h-[5rem] p-1 sm:p-2 border rounded-lg sm:rounded-xl relative cursor-pointer transition-all ${
+                                isSelected ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300' :
+                                isPast ? 'bg-slate-50 opacity-50' :
+                                dayReservations.length > 0 ? 'bg-green-50 border-green-200 hover:border-green-400' :
+                                'bg-white border-slate-100 hover:border-slate-300'
+                            }`}
+                        >
+                            <div className="flex flex-col h-full">
+                                <div className="flex justify-between items-start">
+                                    <span className={`font-bold text-xs sm:text-sm leading-none ${isPast ? 'text-slate-400' : dayReservations.length > 0 ? 'text-green-700' : 'text-slate-700'}`}>{d}</span>
+                                    {/* Mobile: colored dot indicator. Desktop: text badge */}
+                                    {dayReservations.length > 0 && (
+                                        <>
+                                            <span className="sm:hidden w-2 h-2 rounded-full bg-green-400 mt-0.5 shrink-0"></span>
+                                            <span className="hidden sm:inline text-[9px] bg-green-200 text-green-800 px-1.5 py-0.5 rounded-full font-bold">{dayReservations.length}</span>
+                                        </>
+                                    )}
+                                </div>
+                                {/* Only show booking pills on desktop */}
+                                <div className="hidden sm:flex mt-1 flex-col gap-0.5">
+                                    {dayReservations.slice(0, 2).map(res => (
+                                        <div key={res._id} className="text-[9px] bg-green-100 text-green-800 px-1.5 py-0.5 rounded leading-tight font-medium truncate">
+                                            {res.eventTime && !(res.bookingSource === 'OFFLINE' && res.eventType === 'Offline Booking') ? `🕐 ${String(res.eventTime).split(' - ')[0]} · ` : ''}
+                                            {res.eventType || ''}
+                                        </div>
+                                    ))}
+                                    {dayReservations.length > 2 && (
+                                        <div className="text-[9px] text-green-600 font-bold px-1">+{dayReservations.length - 2}</div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    );
+                }
+                return (
+                    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/40 p-3 sm:p-6" onClick={() => setCalMonth(null)}>
+                        <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex justify-between items-center mb-6">
+                                <button type="button" onClick={() => setCalMonth(new Date(y, m - 1, 1))} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
+                                    <HiChevronLeft className="w-6 h-6 text-slate-600" />
+                                </button>
+                                <h2 className="text-lg sm:text-xl font-bold text-slate-800">
+                                    {monthNames[m]} {y}
+                                </h2>
+                                <div className="flex items-center">
+                                    <button type="button" onClick={() => setCalMonth(new Date(y, m + 1, 1))} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
+                                        <HiChevronRight className="w-6 h-6 text-slate-600" />
+                                    </button>
+                                    <button type="button" onClick={() => setCalMonth(null)} className="p-2 rounded-xl hover:bg-slate-100 transition-colors" aria-label="Close calendar">
+                                        <HiOutlineXMark className="w-6 h-6 text-slate-600" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-7 gap-1 mb-2 text-center font-bold text-slate-400 text-xs tracking-wider uppercase">
+                                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+                            </div>
+
+                            <div className="grid grid-cols-7 gap-1">
+                                {days}
+                            </div>
+
+                            {/* Legend */}
+                            <div className="flex gap-4 mt-4 pt-4 border-t border-slate-100">
+                                <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded bg-green-100 border border-green-300"></div><span className="text-[10px] text-slate-500 font-medium">Has Booking</span></div>
+                                <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded bg-blue-50 border border-blue-400 ring-1 ring-blue-300"></div><span className="text-[10px] text-slate-500 font-medium">Selected</span></div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
                 <AnimatePresence>
@@ -613,6 +707,7 @@ const EventReservations = () => {
 
                                     {/* Event Details */}
                                     <div className="space-y-2 mb-4">
+                                        {!(res.bookingSource === 'OFFLINE' && res.eventType === 'Offline Booking') && (<>
                                         <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-600">
                                             <HiOutlineCalendarDays className="w-4 h-4 text-slate-400 shrink-0" />
                                             <span className="font-semibold text-slate-700">
@@ -623,6 +718,7 @@ const EventReservations = () => {
                                             <HiOutlineClock className="w-4 h-4 text-slate-400 shrink-0" />
                                             <span className="font-semibold text-slate-700">{formatResTime(res.eventTime) || "Time not specified"}</span>
                                         </div>
+                                        </>)}
                                         {/* Guests: only reflect if guestCount is active / > 0 */}
                                         {Boolean(res.guestCount && Number(res.guestCount) > 0) && (
                                             <div className="flex items-center gap-3 text-xs sm:text-sm text-slate-600">
@@ -895,7 +991,7 @@ const EventReservations = () => {
                                         const rows = [
                                             p.online > 0 && ['Paid Online', p.online, 'text-purple-700'],
                                             offline && cash > 0 && ['Paid in Cash', cash, 'text-emerald-700'],
-                                            offline && upi > 0 && ['Physical Payment', upi, 'text-emerald-700'],
+                                            offline && upi > 0 && ['Physical Payment UPI', upi, 'text-emerald-700'],
                                             !offline && p.cod > 0 && [String(selectedRes.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', p.cod, 'text-emerald-700'],
                                             ['Total Paid', p.paid, 'text-slate-900'],
                                             p.balance > 0 && ['Balance Due', p.balance, 'text-amber-700'],

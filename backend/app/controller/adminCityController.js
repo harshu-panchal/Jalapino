@@ -61,6 +61,18 @@ export const verifyCityLocation = async (req, res) => {
     }
 };
 
+// Plan My Event booking mode of a seller's city (City Management): 'online' | 'offline' | 'both'.
+// Same city match as the customer app (name, " ji" removed, same state). City not in the list = 'both' (as before).
+export const getCityBookingMode = async (cityName, state) => {
+    const strip = (v) => String(v || '').trim().toLowerCase().replace(/ ji$/, '');
+    const loc = strip(cityName);
+    const locState = String(state || '').trim().toLowerCase();
+    if (!loc) return 'both';
+    const cities = await City.find({ isActive: true }).select('cityName state bookingMode').lean();
+    const city = cities.find(c => strip(c.cityName) === loc && (!String(c.state || '').trim() || !locState || String(c.state).trim().toLowerCase() === locState));
+    return ['online', 'offline'].includes(city?.bookingMode) ? city.bookingMode : 'both';
+};
+
 export const getCities = async (req, res) => {
     try {
         const cities = await City.find().sort({ state: 1, cityName: 1 });
@@ -72,9 +84,9 @@ export const getCities = async (req, res) => {
 
 export const createCity = async (req, res) => {
     try {
-        const { state, district, cityName, pinCodes, isActive, readinessStatus, retailEnabled, planMyEventEnabled, wholesaleEnabled } = req.body;
+        const { state, district, cityName, pinCodes, isActive, readinessStatus, retailEnabled, planMyEventEnabled, wholesaleEnabled, bookingMode } = req.body;
         if (!String(district || '').trim()) return handleResponse(res, 400, 'District is required');
-        const city = await City.create({ state, district, cityName, pinCodes, isActive, readinessStatus, retailEnabled, planMyEventEnabled, wholesaleEnabled });
+        const city = await City.create({ state, district, cityName, pinCodes, isActive, readinessStatus, retailEnabled, planMyEventEnabled, wholesaleEnabled, bookingMode });
         return handleResponse(res, 201, 'City created', city);
     } catch (error) {
         return handleResponse(res, 500, 'Failed to create city');

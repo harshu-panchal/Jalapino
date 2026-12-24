@@ -100,7 +100,7 @@ const EventDashboard = () => {
                 <div className="flex items-center justify-between gap-3">
                     <h1 className="text-2xl font-bold text-slate-800">Event Dashboard</h1>
                     {/* Mobile only: opens Offline Booking (web uses the sidebar menu) */}
-                    {['offline', 'both'].includes(user?.bookingMode) && (
+                    {['offline', 'both'].includes(user?.bookingMode) && user?.cityBookingMode !== 'online' && (
                     <div className="md:hidden shrink-0 flex flex-col gap-2">
                     <button
                         type="button"

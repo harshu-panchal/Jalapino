@@ -10,6 +10,89 @@ import {
 } from "../services/customerVisibilityService.js";
 import { getBookingStart, getMinimumBookingAt, getAdvanceNoticeCheckAt, isEventBookingCalendarLocked } from "../utils/advanceBooking.js";
 
+// Plan My Event: active event sellers shown in the customer app (no category / location filter yet).
+export const getPlanMyEventSellerQuery = (offline = false) => {
+  return {
+    isShopActive: { $ne: false },
+    $or: [
+      { sellerStatus: "active", sellerVerificationStatus: "verified" },
+      { isActive: true, isVerified: true },
+    ],
+    $and: [
+      // Admin turned "Plan My Event" OFF for this seller -> never shown in Plan My Event
+      // (list or search). Old sellers without this field keep working as before.
+      { planMyEventEnabled: { $ne: false } },
+      // Admin "Booking Access" = Offline only -> not shown for online booking in the
+      // customer app. The seller panel's Offline Booking (offline=1) finds only Offline / Both.
+      offline ? { bookingMode: { $in: ['offline', 'both'] } } : { bookingMode: { $ne: 'offline' } },
+      {
+        $or: [
+          { isEventSeller: true },
+          { planMyEventEnabled: true },
+          { eventDetailsEnabled: true },
+        ],
+      },
+    ],
+  };
+};
+
+// Plan My Event: sellers available in the customer's location (lat/lng or city name). null = no location sent.
+export const getPlanMyEventLocationCondition = async ({ location, lat, lng }) => {
+  if (lat && lng) {
+    const nearbySellerIds = await getNearbySellerIdsForCustomer(lat, lng);
+    const zoneProductsSellerIds = await Product.distinct("sellerId", {
+      deliveryCoverage: "zone_wise",
+      status: "active",
+      $or: [{ isDelivery: true }, { isService: true }, { isRental: true }],
+    });
+    const zonedSellerIds = location
+      ? await getZoneSellerIdsForCustomer(location)
+      : [];
+    const eligibleZoneSellerIds = zoneProductsSellerIds
+      .map(String)
+      .filter((id) => zonedSellerIds.includes(id));
+    const eligibleSellerIds = [...new Set([
+      ...nearbySellerIds,
+      ...eligibleZoneSellerIds,
+    ].map(String))];
+    console.log("==== DEBUG: nearbySellerIds returned by getNearbySellerIdsForCustomer ====");
+    console.log(nearbySellerIds);
+    console.log("==========================================================================");
+    return { _id: { $in: eligibleSellerIds } };
+  } else if (location) {
+    // Split location by comma and filter out noise: country name, 6-digit pincodes,
+    // pincode+state combos, very short tokens, and state names
+    const rawParts = location.split(",").map((p) => p.trim()).filter(Boolean);
+    const states = ["andhra pradesh", "arunachal pradesh", "assam", "bihar", "chhattisgarh", "goa", "gujarat", "haryana", "himachal pradesh", "jharkhand", "karnataka", "kerala", "madhya pradesh", "maharashtra", "manipur", "meghalaya", "mizoram", "nagaland", "odisha", "punjab", "rajasthan", "sikkim", "tamil nadu", "telangana", "tripura", "uttar pradesh", "uttarakhand", "west bengal", "delhi", "jammu", "kashmir", "ladakh", "puducherry", "chandigarh"];
+    const meaningfulParts = rawParts.filter((p) => {
+      const pl = p.toLowerCase();
+      if (/^india$/i.test(p)) return false; // skip "India"
+      if (/^\d{6}$/.test(p)) return false; // skip pure pincode
+      if (/^[a-z\s]+\s+\d{6}$/i.test(p)) return false; // skip "Bihar 800030"
+      if (states.includes(pl)) return false; // skip state names
+      if (p.length < 3) return false; // skip very short
+      return true;
+    });
+
+    // Use only meaningful parts for regex — prefer city-level match
+    const searchParts = meaningfulParts.length > 0 ? meaningfulParts : rawParts;
+    const regexes = searchParts.map((p) => new RegExp(p.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&"), "i"));
+
+    // Match strictly on city field only — address/locality text can contain
+    // other city names (e.g. "Near Bhopal Road, Indore") causing false matches
+    const cityRegexes = searchParts.map(
+      (p) => new RegExp(`^${p.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i')
+    );
+    return {
+      $or: [
+        { city: { $in: cityRegexes } },
+        { "customZones.city": { $in: cityRegexes } },
+      ],
+    };
+  }
+  return null;
+};
+
 export const searchEventSellers = async (req, res) => {
   try {
     const { date, time, guestCount, location, categories, budget, lat, lng, q } = req.query;
@@ -50,30 +133,9 @@ export const searchEventSellers = async (req, res) => {
     // sellers to bleed into every category search regardless of selected category.
 
     // 1. Flexible query: active event sellers matching category & location
-    const query = {
-      isShopActive: { $ne: false },
-      $or: [
-        { sellerStatus: "active", sellerVerificationStatus: "verified" },
-        { isActive: true, isVerified: true },
-      ],
-      $and: [
-        // Admin turned "Plan My Event" OFF for this seller -> never shown in Plan My Event
-        // (list or search). Old sellers without this field keep working as before.
-        { planMyEventEnabled: { $ne: false } },
-        // Admin "Booking Access" = Offline only -> not shown for online booking in the
-        // customer app. The seller panel's Offline Booking (offline=1) finds only Offline / Both.
-        req.query.offline === '1' ? { bookingMode: { $in: ['offline', 'both'] } } : { bookingMode: { $ne: 'offline' } },
-        {
-          $or: [
-            { isEventSeller: true },
-            { planMyEventEnabled: true },
-            { eventDetailsEnabled: true },
-          ],
-        },
-        // Category filter applies only when categories were sent (normal flow).
-        ...(categoryIds.length > 0 ? [{ $or: catOrConditions }] : []),
-      ],
-    };
+    const query = getPlanMyEventSellerQuery(req.query.offline === '1');
+    // Category filter applies only when categories were sent (normal flow).
+    if (categoryIds.length > 0) query.$and.push({ $or: catOrConditions });
 
     // Header search: match seller shop/name, or sellers that have a matching
     // active product. Case-insensitive (upper/lower case both match).
@@ -97,58 +159,8 @@ export const searchEventSellers = async (req, res) => {
       }
     }
 
-    if (lat && lng) {
-      const nearbySellerIds = await getNearbySellerIdsForCustomer(lat, lng);
-      const zoneProductsSellerIds = await Product.distinct("sellerId", {
-        deliveryCoverage: "zone_wise",
-        status: "active",
-        $or: [{ isDelivery: true }, { isService: true }, { isRental: true }],
-      });
-      const zonedSellerIds = location
-        ? await getZoneSellerIdsForCustomer(location)
-        : [];
-      const eligibleZoneSellerIds = zoneProductsSellerIds
-        .map(String)
-        .filter((id) => zonedSellerIds.includes(id));
-      const eligibleSellerIds = [...new Set([
-        ...nearbySellerIds,
-        ...eligibleZoneSellerIds,
-      ].map(String))];
-      console.log("==== DEBUG: nearbySellerIds returned by getNearbySellerIdsForCustomer ====");
-      console.log(nearbySellerIds);
-      console.log("==========================================================================");
-      query.$and.push({ _id: { $in: eligibleSellerIds } });
-    } else if (location) {
-      // Split location by comma and filter out noise: country name, 6-digit pincodes,
-      // pincode+state combos, very short tokens, and state names
-      const rawParts = location.split(",").map((p) => p.trim()).filter(Boolean);
-      const states = ["andhra pradesh", "arunachal pradesh", "assam", "bihar", "chhattisgarh", "goa", "gujarat", "haryana", "himachal pradesh", "jharkhand", "karnataka", "kerala", "madhya pradesh", "maharashtra", "manipur", "meghalaya", "mizoram", "nagaland", "odisha", "punjab", "rajasthan", "sikkim", "tamil nadu", "telangana", "tripura", "uttar pradesh", "uttarakhand", "west bengal", "delhi", "jammu", "kashmir", "ladakh", "puducherry", "chandigarh"];
-      const meaningfulParts = rawParts.filter((p) => {
-        const pl = p.toLowerCase();
-        if (/^india$/i.test(p)) return false; // skip "India"
-        if (/^\d{6}$/.test(p)) return false; // skip pure pincode
-        if (/^[a-z\s]+\s+\d{6}$/i.test(p)) return false; // skip "Bihar 800030"
-        if (states.includes(pl)) return false; // skip state names
-        if (p.length < 3) return false; // skip very short
-        return true;
-      });
-
-      // Use only meaningful parts for regex — prefer city-level match
-      const searchParts = meaningfulParts.length > 0 ? meaningfulParts : rawParts;
-      const regexes = searchParts.map((p) => new RegExp(p.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&"), "i"));
-
-      // Match strictly on city field only — address/locality text can contain
-      // other city names (e.g. "Near Bhopal Road, Indore") causing false matches
-      const cityRegexes = searchParts.map(
-        (p) => new RegExp(`^${p.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i')
-      );
-      query.$and.push({
-        $or: [
-          { city: { $in: cityRegexes } },
-          { "customZones.city": { $in: cityRegexes } },
-        ],
-      });
-    }
+    const locationCondition = await getPlanMyEventLocationCondition({ location, lat, lng });
+    if (locationCondition) query.$and.push(locationCondition);
 
     console.log("DEBUG: searchEventSellers Query ->", JSON.stringify(query, null, 2));
 

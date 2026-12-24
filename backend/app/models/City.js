@@ -38,6 +38,12 @@ const citySchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
+    // Plan My Event booking mode in this city: online = customer app only, offline = seller Offline Booking only, both = both.
+    bookingMode: {
+        type: String,
+        enum: ['online', 'offline', 'both'],
+        default: 'both'
+    },
     wholesaleEnabled: {
         type: Boolean,
         default: false

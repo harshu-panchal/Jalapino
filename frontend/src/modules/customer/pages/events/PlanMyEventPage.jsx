@@ -720,12 +720,33 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         }, 800);
     };
 
+    // Customer app: categories only where a seller is available in the customer's location
+    // (same location as the seller list below). Offline booking / no location: all categories, as before.
+    const catReqRef = useRef({ n: 0, key: null });
+    const getCategoryLocationParams = () => {
+        if (isOfflineBooking) return undefined;
+        const searchLoc = eventInfo.functionLocation || currentLocation?.city || currentLocation?.name;
+        const isHeaderLocation = !eventInfo.functionLocation || eventInfo.functionLocation === currentLocation?.name || eventInfo.functionLocation === currentLocation?.city;
+        const lat = eventInfo.lat || (isHeaderLocation ? currentLocation?.latitude : undefined);
+        const lng = eventInfo.lng || (isHeaderLocation ? currentLocation?.longitude : undefined);
+        if (!searchLoc && !(lat && lng)) return undefined;
+        return { ...(searchLoc ? { location: searchLoc } : {}), ...(lat && lng ? { lat, lng } : {}) };
+    };
+    const sortCategories = (list) => (Array.isArray(list) ? list : [])
+        .sort((a, b) => {
+            const diff = (a.sortOrder ?? 999) - (b.sortOrder ?? 999);
+            return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+        });
+
     /* ── initial data load ── */
     useEffect(() => {
         const load = async () => {
+            const catParams = getCategoryLocationParams();
+            const catReq = ++catReqRef.current.n;
+            catReqRef.current.key = JSON.stringify(catParams || null);
             try {
                 const [catRes, typesRes, bannersRes] = await Promise.all([
-                    eventConfigApi.getEventCategories(),
+                    eventConfigApi.getEventCategories(catParams),
                     eventConfigApi.getEventTypes(),
                     eventConfigApi.getEventBanners('plan_my_event'),
                 ]);
@@ -736,7 +757,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                         return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
                     });
 
-                setCategories(sorted);
+                if (catReq === catReqRef.current.n) setCategories(sorted);
                 // if (sorted.length > 0) setActiveCategory(sorted[0]); // Removed default selection
 
                 setEventTypes(Array.isArray(typesRes) ? typesRes : []);
@@ -797,6 +818,22 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         // Reset booking data when filters change
         setSellerBookings({});
     }, [activeCategory, filterDate, filterTime, eventInfo.functionLocation, eventInfo.lat, eventInfo.lng, currentLocation, fetchSellers]);
+
+    // Location changed (header location / function location): categories again for the new location.
+    useEffect(() => {
+        const catParams = getCategoryLocationParams();
+        const key = JSON.stringify(catParams || null);
+        if (key === catReqRef.current.key) return; // same location as already loaded
+        const t = setTimeout(() => {
+            const catReq = ++catReqRef.current.n;
+            catReqRef.current.key = key;
+            eventConfigApi.getEventCategories(catParams)
+                .then(res => { if (catReq === catReqRef.current.n) setCategories(sortCategories(res)); })
+                .catch(() => {});
+        }, 400);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOfflineBooking, eventInfo.functionLocation, eventInfo.lat, eventInfo.lng, currentLocation]);
 
     // Keep seller visibility aligned with the live advance-booking cutoff while
     // the customer keeps this screen open.

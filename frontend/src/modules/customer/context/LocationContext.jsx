@@ -112,7 +112,8 @@ export const LocationProvider = ({ children }) => {
     // Default to true if not configured or fallback logic
     return {
       retailEnabled: cityConfig ? (cityConfig.retailEnabled ?? true) : true,
-      planMyEventEnabled: cityConfig ? (cityConfig.planMyEventEnabled ?? false) : false,
+      // City Management: Offline only -> Plan My Event not in the customer app (seller Offline Booking only).
+      planMyEventEnabled: cityConfig ? ((cityConfig.planMyEventEnabled ?? false) && cityConfig.bookingMode !== 'offline') : false,
       wholesaleEnabled: cityConfig ? (cityConfig.wholesaleEnabled ?? false) : false,
       loaded: citiesConfigLoaded
     };

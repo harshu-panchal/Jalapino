@@ -1236,7 +1236,7 @@ const OrdersPage = () => {
                                         showCodAdvance && [mode === 'COD' ? `Advance Amount (${advancePct}%) · Cash` : `Advance Amount (${advancePct}%)`, codAdvance, mode === 'COD' ? 'text-amber-700' : 'text-purple-700'],
                                         online > 0 && ['Paid Online', online, 'text-purple-700'],
                                         ob && cash > 0 && ['Paid in Cash', cash, 'text-emerald-700'],
-                                        ob && upi > 0 && ['Physical Payment', upi, 'text-emerald-700'],
+                                        ob && upi > 0 && ['Physical Payment UPI', upi, 'text-emerald-700'],
                                         !ob && cod > 0 && [String(booking.paymentMode || '').toUpperCase() === 'PHYSICAL' ? 'Paid by QR (verified)' : 'Paid in Cash (COD)', cod, 'text-emerald-700'],
                                         ['Total Paid', paid, 'text-slate-900'],
                                         balance > 0 && [mode === 'COD' ? 'Balance Due (Cash)' : 'Balance Due', balance, 'text-amber-700'],

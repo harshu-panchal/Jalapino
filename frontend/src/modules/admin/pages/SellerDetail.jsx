@@ -1353,10 +1353,10 @@ const SellerDetail = () => {
 
                                             {/* Physical Payment Settings */}
                                             <div className="mb-8 mt-8 border-t border-slate-100 pt-6">
-                                                <h5 className="text-[10px] font-black text-brand-600 uppercase tracking-widest mb-4">Physical Payment Options</h5>
+                                                <h5 className="text-[10px] font-black text-brand-600 uppercase tracking-widest mb-4">Physical Payment UPI Options</h5>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50 p-6 rounded-xl border border-slate-200">
                                                     <PermissionToggle
-                                                        label="Physical Payment (Online)"
+                                                        label="Physical Payment UPI (Online)"
                                                         description="Allow customers to pay physically or via QR code"
                                                         checked={seller.physicalPaymentEnabled}
                                                         disabled={!isEditMode}
@@ -1364,8 +1364,8 @@ const SellerDetail = () => {
                                                         onChange={handlePermissionChange('physicalPaymentEnabled')}
                                                     />
                                                     <PermissionToggle
-                                                        label="Physical Payment (Offline)"
-                                                        description="Allow Physical Payment (seller QR / UPI ID) in seller Offline Booking"
+                                                        label="Physical Payment UPI (Offline)"
+                                                        description="Allow Physical Payment UPI (seller QR / UPI ID) in seller Offline Booking"
                                                         checked={seller.physicalPaymentOfflineEnabled ?? false}
                                                         disabled={!isEditMode}
                                                         activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"

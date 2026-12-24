@@ -1915,7 +1915,7 @@ const PendingSellers = () => {
                                                             onChange={(e) => handleRazorpayToggle({ acceptsRazorpay: e.target.checked, razorpayOfflineEnabled: e.target.checked })}
                                                         />
                                                         <PermissionToggle
-                                                            label="Physical Payment (Online)"
+                                                            label="Physical Payment UPI (Online)"
                                                             description="Allow customers to pay physically or via QR code"
                                                             checked={permissions.physicalPaymentEnabled}
                                                             activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
@@ -1924,17 +1924,17 @@ const PendingSellers = () => {
                                                                 setPermissions(prev => ({ ...prev, physicalPaymentEnabled: checked }));
                                                                 try {
                                                                     await adminApi.updateSeller(viewingSeller.id, { physicalPaymentEnabled: checked });
-                                                                    toast.success('Physical payment status updated');
+                                                                    toast.success('Physical payment UPI status updated');
                                                                     setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, physicalPaymentEnabled: checked } : seller));
                                                                 } catch (err) {
-                                                                    toast.error('Failed to update physical payment status');
+                                                                    toast.error('Failed to update physical payment UPI status');
                                                                     setPermissions(prev => ({ ...prev, physicalPaymentEnabled: !checked }));
                                                                 }
                                                             }}
                                                         />
                                                         <PermissionToggle
-                                                            label="Physical Payment (Offline)"
-                                                            description="Allow Physical Payment (seller QR / UPI ID) in seller Offline Booking"
+                                                            label="Physical Payment UPI (Offline)"
+                                                            description="Allow Physical Payment UPI (seller QR / UPI ID) in seller Offline Booking"
                                                             checked={permissions.physicalPaymentOfflineEnabled ?? false}
                                                             activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
                                                             onChange={async (e) => {
@@ -1942,10 +1942,10 @@ const PendingSellers = () => {
                                                                 setPermissions(prev => ({ ...prev, physicalPaymentOfflineEnabled: checked }));
                                                                 try {
                                                                     await adminApi.updateSeller(viewingSeller.id, { physicalPaymentOfflineEnabled: checked });
-                                                                    toast.success('Physical payment (offline) updated');
+                                                                    toast.success('Physical payment UPI (offline) updated');
                                                                     setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, physicalPaymentOfflineEnabled: checked } : seller));
                                                                 } catch (err) {
-                                                                    toast.error('Failed to update Physical payment (offline)');
+                                                                    toast.error('Failed to update Physical payment UPI (offline)');
                                                                     setPermissions(prev => ({ ...prev, physicalPaymentOfflineEnabled: !checked }));
                                                                 }
                                                             }}

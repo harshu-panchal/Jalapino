@@ -1740,6 +1740,21 @@ const getOfflinePaidParts = (booking) => {
     return { cash: offRound2(withSeller - upi), upi, online: offRound2(received - withSeller) };
 };
 
+// Offline booking: every Cash / Physical Payment UPI amount received (offlineBill.payments: mode, amount, at).
+// Bookings saved before this list: what is with the seller now, at the last payment time.
+export const getOfflinePaymentLog = (booking) => {
+    if (Array.isArray(booking?.offlineBill?.payments)) return booking.offlineBill.payments;
+    const { cash, upi } = getOfflinePaidParts(booking);
+    const at = booking?.offlineBill?.lastPaidAt || booking?.createdAt || null;
+    return [cash > 0 && { mode: 'Cash', amount: cash, at }, upi > 0 && { mode: 'UPI', amount: upi, at }].filter(Boolean);
+};
+
+// Bill PDF: payment history = Cash / Physical Payment UPI (above) + each Razorpay payment, oldest first.
+export const getOfflinePaymentHistory = (booking) => [
+    ...getOfflinePaymentLog(booking),
+    ...(booking?.razorpayPayments || []).filter(p => Number(p.amount) > 0).map(p => ({ mode: 'Online', amount: offRound2(p.amount), at: p.paidAt || null })),
+].sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
+
 // GET /seller/offline-bookings/:id/payment - what is received now, mode wise (for the bill; read only).
 export const getOfflineBookingPayment = async (req, res) => {
     try {
@@ -1755,6 +1770,7 @@ export const getOfflineBookingPayment = async (req, res) => {
             razorpayRefs: (booking.razorpayPayments || []).map(p => p.paymentId).filter(Boolean),
             overallStatus: booking.overallStatus,
             lastPaidAt: getOfflineLastPaidAt(booking),
+            paymentHistory: getOfflinePaymentHistory(booking),
         });
     } catch (error) {
         console.error('Offline booking payment fetch error:', error);
@@ -1783,6 +1799,7 @@ export const getOfflineBookingBill = async (req, res) => {
             booking.editPaid = getOfflinePaidParts(booking);
         }
         booking.lastPaidAt = getOfflineLastPaidAt(booking); // bill PDF: date & time of the last amount received
+        booking.paymentHistory = getOfflinePaymentHistory(booking); // bill PDF: each amount received (mode, date & time)
         // Bill PDF: each product's main cover photo (DB)
         booking.productImages = Object.fromEntries((await Product.find({ _id: { $in: (booking.selectedProducts || []).map(l => l.productId).filter(Boolean) } })
             .select('mainImage').lean()).filter(p => p.mainImage).map(p => [String(p._id), p.mainImage]));
@@ -2056,6 +2073,8 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
     try {
         const sellerId = req.user.id || req.user._id;
         const { offlineCustomer = {}, eventData = {}, selectedCategories = [], selectedProducts = [], selectedShop = null, bill = {}, payment = {}, editBookingId = null, eventDetailsOff = false } = req.body || {};
+        // Generate Bill (before the payment): the booking is saved as Requested (no payment); the payment later updates this same booking.
+        const requestOnly = req.body?.requestOnly === true && !payment?.razorpay;
 
         // Invoice "Edit" / "Update Bill": the same offline booking is updated (same booking / invoice number),
         // also after the full payment, until it is marked as completed.
@@ -2075,9 +2094,12 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
             }
         }
 
-        const seller = await Seller.findById(sellerId).select('bookingMode acceptsRazorpay razorpayOfflineEnabled udharPaymentEnabled mixPaymentEnabled physicalPaymentOfflineEnabled advanceBookingEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
+        const seller = await Seller.findById(sellerId).select('bookingMode city state acceptsRazorpay razorpayOfflineEnabled udharPaymentEnabled mixPaymentEnabled physicalPaymentOfflineEnabled advanceBookingEnabled advancePaymentPercentage customizationEngineEnabled quoteSellerQuotation quoteQuoteRevision quoteCustomerApproval').lean();
         if (!seller) return handleResponse(res, 404, 'Seller not found');
         if (seller.bookingMode === 'online') return handleResponse(res, 400, 'Offline booking is not available for this seller.');
+        // City Management: city set to Online only -> no Offline Booking there.
+        const { getCityBookingMode } = await import('./adminCityController.js');
+        if (await getCityBookingMode(seller.city, seller.state) === 'online') return handleResponse(res, 400, 'Offline booking is not available in your city.');
 
         // 1. Walk-in customer -> customer account by mobile (existing account is used; else a new one is made).
         const name = String(offlineCustomer.name || '').trim();
@@ -2178,9 +2200,14 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
             received = Math.min(grandTotal, offRound2(offPositive(payment.received)));
             excess = offRound2(offPositive(payment.excess));
         }
+        if (requestOnly) {
+            if (receivedBefore > 0) return handleResponse(res, 400, 'Payment is already received for this booking. Please open it with "Update Bill" in Event Reservations.');
+            received = 0; // Requested: no payment yet
+            excess = 0;
+        }
         // Advance is compulsory (seller's advance ON), as in online booking. Not when Booking Mode is OFF (no advance there).
         // Edit: an advance already taken stays enough, also when the new total is higher.
-        if (seller.advanceBookingEnabled && advancePercentage > 0 && !eventDetailsOff) {
+        if (seller.advanceBookingEnabled && advancePercentage > 0 && !eventDetailsOff && !requestOnly) {
             const advanceAmount = Math.min(grandTotal, Math.round((grandTotal * advancePercentage) / 100));
             const minimum = receivedBefore > 0 ? Math.min(advanceAmount, receivedBefore) : advanceAmount;
             if (received < minimum) return handleResponse(res, 400, `Advance ₹${minimum} (${advancePercentage}%) is required to confirm this booking.`);
@@ -2193,13 +2220,15 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
         const extra = offRound2(received - receivedBefore);
         let { cash, upi } = paidBefore;
         let onlineDue = 0;
+        let newCash = 0, newUpi = 0; // this payment, for the payment history
         if (extra >= 0) {
             const extraCash = isMix ? Math.min(extra, offRound2(offPositive(payment.cash))) : (mode === 'Cash' ? extra : 0);
             const extraUpi = isMix ? Math.min(offRound2(extra - extraCash), offRound2(offPositive(payment.upi))) : (mode === 'UPI' ? extra : 0);
-            if (extraUpi > 0 && !seller.physicalPaymentOfflineEnabled) return handleResponse(res, 400, 'Physical Payment (Offline) is not enabled for this seller.');
+            if (extraUpi > 0 && !seller.physicalPaymentOfflineEnabled) return handleResponse(res, 400, 'Physical Payment UPI (Offline) is not enabled for this seller.');
             cash = offRound2(cash + extraCash);
             upi = offRound2(upi + extraUpi);
             onlineDue = offRound2(extra - extraCash - extraUpi);
+            newCash = extraCash; newUpi = extraUpi;
         } else {
             // Received amount corrected to less than before: cash first, then UPI (Razorpay part can't go down).
             const lessCash = Math.min(cash, -extra);
@@ -2308,6 +2337,8 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
                 payMode: isMix ? 'Mix' : mode,
                 // Date & time of the last amount received (a new amount now = now; otherwise as it was).
                 ...(received > receivedBefore ? { lastPaidAt: new Date() } : (editing?.offlineBill?.lastPaidAt ? { lastPaidAt: editing.offlineBill.lastPaidAt } : {})),
+                // Every Cash / Physical Payment UPI amount received (mode, amount, date & time) for the bill's payment history.
+                payments: [...(editing ? getOfflinePaymentLog(editing) : []), ...[['Cash', newCash], ['UPI', newUpi]].filter(([, a]) => a > 0).map(([m, amount]) => ({ mode: m, amount, at: new Date() }))],
                 // Amount given more than the total (Excess Amount): added up, as on the bill.
                 ...(excess > 0 || Number(editing?.offlineBill?.excess) > 0 ? { excess: offRound2((Number(editing?.offlineBill?.excess) || 0) + excess) } : {}),
                 // New total less than received: the extra is returned to the customer by the seller.
