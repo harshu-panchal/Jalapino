@@ -9,6 +9,8 @@ import { eventConfigApi } from '../../services/eventConfigApi';
 import MainLocationHeader from '../../components/shared/MainLocationHeader';
 import { resolveImageUrl } from '@/core/utils/imageUtils';
 import axiosInstance from '@core/api/axios';
+import axios from 'axios';
+import { STORAGE_KEYS } from '@core/utils/storage';
 import { getOrderSocket } from '@/core/services/orderSocket';
 import { getStoredAuthToken } from '@core/utils/authStorage';
 import { useAuth } from '@/core/context/AuthContext';
@@ -157,9 +159,12 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     // Walk-in customer details are entered above (Plan My Event offline header).
     const offlineCustomer = currentState.offlineCustomer || {};
     // Offline booking opened to update a saved booking: the "Update" button below View Details.
-    const [isBookingUpdate] = useState(() => isOfflineBooking && Boolean(readBookingEdit()?._id));
+    // Online booking opened from Orders "Edit": same Update button; date & time slot locked only after advance payment.
+    // (Also opened by the seller from Reservations "Update Bill": bySeller -> updated at once with the seller's login.)
+    const onlineBookingEdit = !isOfflineBooking && currentState.onlineBookingEdit?._id ? currentState.onlineBookingEdit : null;
+    const [isBookingUpdate] = useState(() => (isOfflineBooking && Boolean(readBookingEdit()?._id)) || Boolean(onlineBookingEdit?.dateTimeLocked));
     // Its advance is already received: the "Advance Payment" box in the Plan Summary is not shown.
-    const [isAdvanceReceived] = useState(() => isBookingUpdate && Object.values(readBookingEdit()?.paid || {}).some(v => Number(v) > 0));
+    const [isAdvanceReceived] = useState(() => isBookingUpdate && (onlineBookingEdit ? Number(onlineBookingEdit.amountPaid) > 0 : Object.values(readBookingEdit()?.paid || {}).some(v => Number(v) > 0)));
     // Offline Booking Mode OFF: event type/date/time + event details boxes are hidden, so their checks are skipped.
     const offlineEventDetailsOff = isOfflineBooking && Boolean(currentState.offlineEventDetailsOff);
 
@@ -256,7 +261,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const [localFilterEndDate, setLocalFilterEndDate] = useState(currentState.filterEndDate || '');
     const [localFilterTime, setLocalFilterTime] = useState(currentState.filterTime || eventData?.time || '');
     const [localFilterMultipleDates, setLocalFilterMultipleDates] = useState(currentState.filterMultipleDates || eventData?.multipleEvents || []);
-    const [localFilterRemarks, setLocalFilterRemarks] = useState(currentState.filterRemarks || '');
+    const [localFilterRemarks, setLocalFilterRemarks] = useState(currentState.filterRemarks || (onlineBookingEdit ? eventData?.remarks : '') || '');
 
     const [multiInputDate, setMultiInputDate] = useState('');
     const [multiInputTime, setMultiInputTime] = useState('');
@@ -632,7 +637,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     const [selectedProducts, setSelectedProducts] = useState([]);
     const [imagePreview, setImagePreview] = useState(null);
     const [zoomLevel, setZoomLevel] = useState(1);
-    const selectedProductsStorageKey = `${isOfflineBooking ? 'jalapino_offline_event_products_' : 'jalapino_plan_event_products_'}${selectedSeller?._id || 'seller'}`;
+    const selectedProductsStorageKey = onlineBookingEdit ? `jalapino_online_booking_edit_products_${onlineBookingEdit._id}` : `${isOfflineBooking ? 'jalapino_offline_event_products_' : 'jalapino_plan_event_products_'}${selectedSeller?._id || 'seller'}`;
 
     useEffect(() => { selectedProductsRef.current = selectedProducts; }, [selectedProducts]);
     useEffect(() => { if (!imagePreview) stopQtyHold(); }, [imagePreview]);
@@ -996,6 +1001,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                 // Offline booking opened with invoice "Edit": its own slot must not show as booked.
                 let editId = '';
                 if (isOfflineBooking) { try { editId = JSON.parse(sessionStorage.getItem('jalapino_offline_booking_edit') || 'null')?._id || ''; } catch { editId = ''; } }
+                else if (onlineBookingEdit) editId = onlineBookingEdit._id; // online booking opened from Orders "Edit" / seller "Update Bill"
                 const res = await axiosInstance.get(`/events/slots/${selectedSeller._id}?date=${encodeURIComponent(activeDate)}${editId ? `&editBookingId=${editId}` : ''}`);
                 if (!cancelled) {
                     setProductVariantUsageBySlot(res.data?.result?.productVariantUsageBySlot || {});
@@ -1468,6 +1474,7 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
     };
 
     // skipNotice: "Update" of a saved offline booking works also after the advance booking notice time is over.
+    const sellerUpdatingRef = useRef(false); // seller "Update Bill" (online booking): one update at a time
     const handleProceed = (skipNotice = false) => {
         const bookedVariant = selectedProducts.find(product => isVariantBooked(product, product.selectedVariant || product.variants?.[0]));
         if (bookedVariant) {
@@ -1731,7 +1738,54 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
             selectedSeller,
             selectedShop: activeSelectedShop || selectedShop,
             selectedProducts: selectedProducts.filter(p => !p.tickets || p.tickets.length === 0),
+            // Orders "Edit": checkout Back opens this page again with the same values.
+            ...(onlineBookingEdit ? { onlineBookingEdit, onlineEditView: { selectedType: activeEventType || '', filterDate: activeDate || '', filterEndDate: activeEndDate || '', filterTime: activeTime || '', filterMultipleDates: Array.isArray(activeMultipleDates) ? activeMultipleDates : [], filterRemarks: activeRemarks || '', eventInfo: activeEventInfo || {} } } : {}),
         };
+        // Seller panel "Update Bill" on an online booking: the same booking is updated at once (no checkout), then back to Reservations.
+        if (onlineBookingEdit?.bySeller) {
+            if (sellerUpdatingRef.current) return;
+            sellerUpdatingRef.current = true;
+            toast.loading('Updating booking...', { id: 'seller-online-update' });
+            const shop = activeSelectedShop || selectedShop;
+            // Seller's own login (this page is in the user app, where the customer login may also be active).
+            axios.put(`${axiosInstance.defaults.baseURL}/seller/event-bookings/${onlineBookingEdit._id}/online-update`, {
+                eventData: updatedEventData,
+                preferences: collectedPreferences,
+                selectedCategories,
+                selectedShop: shop ? {
+                    uniqueCode: shop.uniqueCode || '',
+                    shopNo: shop.shopNo || '',
+                    bookingType: shop.bookingType || 'MULTIPLE',
+                    capacityType: shop.capacityType || '',
+                    minimum: Number(shop.minimum || 0),
+                    maximum: Number(shop.maximum || shop.totalCapacity || 0),
+                    totalCapacity: Number(shop.totalCapacity || 0)
+                } : null,
+                paymentMethod: 'ONLINE',
+                amount: 0,
+                selectedProducts: checkoutState.selectedProducts.map(product => {
+                    const pricing = getProductPricing(product);
+                    return {
+                        productId: product._id,
+                        quantity: Number(product.quantity || 1),
+                        price: pricing.baseUnitPrice,
+                        selectedColors: product.selectedColors || [],
+                        selectedVariant: product.selectedVariant || product.variants?.[0] || null,
+                        uniqueCode: (product.selectedVariant || product.variants?.[0])?.uniqueCode || product.uniqueCode || '',
+                        shopNo: (product.selectedVariant || product.variants?.[0])?.shopNo || product.shopNo || '',
+                        selectedAddOns: product.selectedAddOns || []
+                    };
+                }),
+            }, { headers: { Authorization: `Bearer ${getStoredAuthToken(STORAGE_KEYS.AUTH_SELLER) || ''}` } }).then(() => {
+                sessionStorage.removeItem(selectedProductsStorageKey);
+                toast.success(`Booking ${onlineBookingEdit.bookingId || ''} updated`, { id: 'seller-online-update' });
+                // Full load: the seller panel starts in seller mode (an in-app navigate from this customer page opens the seller login).
+                window.location.replace(`/seller/reservations?id=${onlineBookingEdit._id}`);
+            }).catch((error) => {
+                toast.error(error?.response?.data?.message || 'Failed to update booking.', { id: 'seller-online-update' });
+            }).finally(() => { sellerUpdatingRef.current = false; });
+            return;
+        }
         // Offline booking: same checkout page inside the seller panel (kept apart from the customer checkout).
         if (isOfflineBooking) {
             const offlineCheckoutState = { ...checkoutState, offlineMode: true, offlineEventDetailsOff, offlineCustomer: { name: String(offlineCustomer.name || '').trim(), mobile: String(offlineCustomer.mobile || '').trim(), address: String(offlineCustomer.address || '').trim() },
@@ -3505,15 +3559,15 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                             <button
                                 type="button"
                                 onClick={() => handleProceed()}
-                                disabled={isBookingUpdate}
+                                disabled={isBookingUpdate || Boolean(onlineBookingEdit)}
                                 className="w-full py-3.5 bg-gradient-to-r from-pink-500 to-purple-500 text-white font-extrabold rounded-xl hover:opacity-90 transition-all text-[13px] tracking-wide shadow-md disabled:cursor-not-allowed disabled:opacity-50">
                                 View Details
                             </button>
-                            {isBookingUpdate && <p className="-mt-1 text-center text-[11px] font-bold text-slate-500">Use the Update button below.</p>}
-                            {isBookingUpdate && (
+                            {(isBookingUpdate || onlineBookingEdit) && <p className="-mt-1 text-center text-[11px] font-bold text-slate-500">Use the Update button below.</p>}
+                            {(isBookingUpdate || onlineBookingEdit) && (
                                 <button
                                     type="button"
-                                    onClick={() => handleProceed(true)}
+                                    onClick={() => handleProceed(isBookingUpdate)}
                                     className="w-full py-3.5 bg-emerald-600 text-white font-extrabold rounded-xl hover:opacity-90 transition-all text-[13px] tracking-wide shadow-md">
                                     Update
                                 </button>

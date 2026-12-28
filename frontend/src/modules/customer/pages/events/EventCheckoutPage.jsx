@@ -133,6 +133,8 @@ const EventCheckoutPage = () => {
     const backPath = isOfflineBooking ? '/seller/offline-booking' : '/plan-my-event';
     const state = routeState || readSavedCheckoutState(isOfflineBooking ? 'jalapino_offline_event_checkout' : CHECKOUT_STATE_KEY);
     const offlineCustomer = isOfflineBooking ? (state?.offlineCustomer || {}) : null;
+    // Online booking opened from Orders "Edit": the same booking is updated.
+    const onlineBookingEdit = !isOfflineBooking && state?.onlineBookingEdit?._id ? state.onlineBookingEdit : null;
     // Offline Booking Mode OFF: the advance payment (token) is hidden too.
     const offlineEventDetailsOff = isOfflineBooking && Boolean(state?.offlineEventDetailsOff);
     const navigate = useNavigate();
@@ -1067,9 +1069,10 @@ const EventCheckoutPage = () => {
         }
 
         setIsSending(true);
-        toast.loading("Sending Request to Providers...", { id: 'booking' });
+        toast.loading(onlineBookingEdit ? "Updating Booking..." : "Sending Request to Providers...", { id: 'booking' });
         try {
             await customerApi.createEventBooking({
+                ...(onlineBookingEdit ? { editBookingId: onlineBookingEdit._id } : {}),
                 eventData,
                 preferences,
                 selectedCategories,
@@ -1101,8 +1104,8 @@ const EventCheckoutPage = () => {
                 })
             });
             sessionStorage.removeItem(CHECKOUT_STATE_KEY);
-            sessionStorage.removeItem(`jalapino_plan_event_products_${selectedSeller._id}`);
-            toast.success("Request Sent! Awaiting Seller Approval.", { id: 'booking' });
+            sessionStorage.removeItem(onlineBookingEdit ? `jalapino_online_booking_edit_products_${onlineBookingEdit._id}` : `jalapino_plan_event_products_${selectedSeller._id}`);
+            toast.success(onlineBookingEdit ? `Booking ${onlineBookingEdit.bookingId || ''} updated` : "Request Sent! Awaiting Seller Approval.", { id: 'booking' });
             navigate('/orders?tab=events', { state: { tab: 'events' } }); // Go to orders page with Events tab active
         } catch (error) {
             const status = error?.response?.status;
@@ -1111,7 +1114,7 @@ const EventCheckoutPage = () => {
                 apiMessage = "Please login or signup first.";
                 navigate('/login', { state: { from: '/plan-my-event/checkout' } });
             }
-            toast.error(apiMessage, { id: 'booking' });
+            toast.error(onlineBookingEdit && apiMessage === "Failed to send request." ? "Failed to update booking." : apiMessage, { id: 'booking' });
             setIsSending(false);
         }
     };
@@ -1119,7 +1122,7 @@ const EventCheckoutPage = () => {
     return (
         <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
             <div className="sticky top-0 left-0 right-0 h-16 bg-white z-50 flex items-center px-4 shadow-sm shrink-0">
-                    <button onClick={() => navigate(backPath)} className="p-2 -ml-2 rounded-full hover:bg-slate-100 transition-colors">
+                    <button onClick={() => (onlineBookingEdit ? navigate('/plan-my-event', { state: { openSeller: selectedSeller, onlineBookingEdit, onlineEditView: state?.onlineEditView } }) : navigate(backPath))} className="p-2 -ml-2 rounded-full hover:bg-slate-100 transition-colors">
                     <ArrowBackIcon />
                 </button>
                 <div className="ml-2">
@@ -2025,7 +2028,7 @@ const EventCheckoutPage = () => {
                         disabled={isSending}
                         className={`w-full font-bold rounded-xl py-4 transition-all shadow-lg ${isSending ? 'bg-slate-300 text-slate-500' : 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-purple-500/30 hover:scale-[1.02] active:scale-95'}`}
                     >
-                        {isSending ? 'Sending Request...' : 'Send Request to Seller'}
+                        {onlineBookingEdit ? (isSending ? 'Updating Booking...' : 'Update Booking') : (isSending ? 'Sending Request...' : 'Send Request to Seller')}
                     </button>
                 </div>
             </div>

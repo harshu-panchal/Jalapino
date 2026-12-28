@@ -521,6 +521,8 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
             doc.text(r, lx, yl); yl += r.length * 4.5;
         }
         y = Math.max(yr, yl);
+        // Customer's bill (Orders): each amount received with its payment mode and date & time
+        if (!sellerCopy) y = addPaymentHistory(doc, booking.paymentHistory, y);
         // Seller's offline bill: signature at the bottom (Profile, DB)
         if (sellerCopy && ob) {
             y = addPaymentHistory(doc, booking.paymentHistory, y);

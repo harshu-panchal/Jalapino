@@ -53,6 +53,12 @@ export const sellerEventApi = {
         return response.data;
     },
 
+    // Online booking: ask the customer to pay an amount now (paid online from My Orders).
+    requestBalancePayment: async (id, amount) => {
+        const response = await axiosInstance.put(`/seller/events/reservations/${id}/balance-request`, { amount });
+        return response.data;
+    },
+
     // Offline booking only: the booking as it is now in the DB, for the bill PDF.
     getOfflineBill: async (id) => {
         const response = await axiosInstance.get(`/seller/offline-bookings/${id}/bill`);

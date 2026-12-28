@@ -68,7 +68,7 @@ export const createRazorpayEcommerceOrder = async (req, res) => {
                 // Mix Payment: a COMPLETED COD booking (nothing paid yet) can also take an online part.
                 const { isMixCodAfterCompletion } = await import('./eventBookingController.js');
                 const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED'
-                    && (Number(booking.amountPaid) > 0 || await isMixCodAfterCompletion(booking));
+                    && (Number(booking.amountPaid) > 0 || Number(booking.balanceRequest?.amount) > 0 || await isMixCodAfterCompletion(booking));
                 if (booking.overallStatus === 'CANCELLED' || (booking.overallStatus === 'COMPLETED' && !isRemainingAfterCompletion)) {
                     return handleResponse(res, 400, 'Booking can no longer be paid');
                 }
@@ -83,10 +83,11 @@ export const createRazorpayEcommerceOrder = async (req, res) => {
                 }
                 const { checkEventBookingStillAvailable, EVENT_PAYMENT_HOLD_MS } = await import('./eventBookingController.js');
                 // (Not for a COMPLETED booking: the event is already done.)
-                const unavailable = booking.overallStatus === 'COMPLETED' ? null : await checkEventBookingStillAvailable(booking);
+                // (Nor for an amount the seller requested: the booking is already accepted by the seller.)
+                const unavailable = booking.overallStatus === 'COMPLETED' || Number(booking.balanceRequest?.amount) > 0 ? null : await checkEventBookingStillAvailable(booking);
                 if (unavailable) return handleResponse(res, 409, unavailable);
                 // First payment: hold the slot for this customer while they pay.
-                if (!(Number(booking.amountPaid) > 0) && booking.overallStatus !== 'COMPLETED') {
+                if (!(Number(booking.amountPaid) > 0) && booking.overallStatus !== 'COMPLETED' && !(Number(booking.balanceRequest?.amount) > 0)) {
                     booking.paymentHoldUntil = new Date(Date.now() + EVENT_PAYMENT_HOLD_MS);
                     await booking.save();
                 }

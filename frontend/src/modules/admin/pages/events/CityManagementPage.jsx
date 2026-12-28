@@ -20,8 +20,7 @@ const CityManagementPage = () => {
         isActive: true,
         retailEnabled: true,
         planMyEventEnabled: false,
-        wholesaleEnabled: false,
-        bookingMode: 'both'
+        wholesaleEnabled: false
     });
     const [editingId, setEditingId] = useState(null);
     const [errors, setErrors] = useState({});
@@ -155,7 +154,7 @@ const CityManagementPage = () => {
                 alert('City added successfully');
                 fetchCities();
                 setEditingId(null);
-                setNewCity({ state: '', district: '', cityName: '', readinessStatus: 'Ready', isActive: true, retailEnabled: true, planMyEventEnabled: false, wholesaleEnabled: false, bookingMode: 'both' });
+                setNewCity({ state: '', district: '', cityName: '', readinessStatus: 'Ready', isActive: true, retailEnabled: true, planMyEventEnabled: false, wholesaleEnabled: false });
             }
         } catch (error) {
             alert('Failed to save city');
@@ -173,8 +172,7 @@ const CityManagementPage = () => {
             isActive: city.isActive,
             retailEnabled: city.retailEnabled ?? true,
             planMyEventEnabled: city.planMyEventEnabled ?? false,
-            wholesaleEnabled: city.wholesaleEnabled ?? false,
-            bookingMode: city.bookingMode || 'both'
+            wholesaleEnabled: city.wholesaleEnabled ?? false
         });
     };
 
@@ -208,7 +206,7 @@ const CityManagementPage = () => {
                         <h2 className="text-lg font-bold text-slate-800">{editingId ? 'Edit City' : 'Add New City'}</h2>
                         {editingId && (
                             <button 
-                                onClick={() => { setEditingId(null); setNewCity({ state: '', district: '', cityName: '', readinessStatus: 'Ready', isActive: true, retailEnabled: true, planMyEventEnabled: false, wholesaleEnabled: false, bookingMode: 'both' }); setErrors({}); }}
+                                onClick={() => { setEditingId(null); setNewCity({ state: '', district: '', cityName: '', readinessStatus: 'Ready', isActive: true, retailEnabled: true, planMyEventEnabled: false, wholesaleEnabled: false }); setErrors({}); }}
                                 className="text-xs text-blue-600 hover:underline"
                             >
                                 Cancel Edit
@@ -300,20 +298,6 @@ const CityManagementPage = () => {
                                     <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
                                 </div>
                             </label>
-
-                            {/* Plan My Event booking mode: Online = customer app only, Offline = seller Offline Booking only, Both = both */}
-                            <div className="mt-3">
-                                <label className="block text-sm font-semibold text-slate-800 mb-1">Booking Mode</label>
-                                <select
-                                    className="w-full border rounded-xl p-2"
-                                    value={newCity.bookingMode || 'both'}
-                                    onChange={(e) => setNewCity({...newCity, bookingMode: e.target.value})}
-                                >
-                                    <option value="both">Both (Online + Offline)</option>
-                                    <option value="online">Online</option>
-                                    <option value="offline">Offline</option>
-                                </select>
-                            </div>
 
                             <label className="flex items-center justify-between cursor-pointer mt-3">
                                 <div>

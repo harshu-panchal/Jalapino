@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useLocation as useRouterLocation } from 'react-router-dom';
 import { Package, ChevronRight, Clock, CheckCircle, Loader2, ChevronLeft, Edit2, XCircle, X, AlertCircle, CreditCard, Star, Download } from 'lucide-react';
 import { customerApi } from '../services/customerApi';
+import { eventConfigApi } from '../services/eventConfigApi';
 import { getOrderStatusLabel, getLegacyStatusFromOrder } from '@/shared/utils/orderStatus';
 import { applyCloudinaryTransform } from '@/core/utils/imageUtils';
 import { useSettings } from '@/core/context/SettingsContext';
@@ -360,7 +361,98 @@ const OrdersPage = () => {
     // Bill PDF for one event booking (from DB), same Tax Invoice format as the seller's offline booking bill.
     const handleDownloadEventBill = (booking) => downloadEventBill(booking, { user, settings });
 
-    const handleEditClick = (booking) => {
+    // Online booking "Edit": allowed only before the seller's advance booking notice (buffer) of the booked date/time starts
+    // (same rule as the backend: shop timing ON -> slot end time, else start time).
+    const isBeforeSellerNotice = (seller, date, time) => {
+        if (!date || !seller?.advanceBookingBufferEnabled) return true;
+        const toMin = (value) => {
+            const match = String(value || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+            if (!match) return null;
+            let hours = Number(match[1]);
+            const period = match[3]?.toUpperCase();
+            if (period === 'PM' && hours !== 12) hours += 12;
+            if (period === 'AM' && hours === 12) hours = 0;
+            return hours * 60 + Number(match[2] || 0);
+        };
+        const parts = String(time || '').split('-').map(p => p.trim()).filter(Boolean);
+        const openMin = toMin(seller.shopOpeningTime);
+        const closeMin = toMin(seller.shopClosingTime);
+        const shopTiming = seller.shopTimingsEnabled && openMin !== null && closeMin !== null && openMin < closeMin;
+        let checkMin = shopTiming ? (parts.length > 0 ? toMin(parts[parts.length - 1]) : closeMin) : (parts.length > 0 ? toMin(parts[0]) : null);
+        if (checkMin === null) checkMin = 23 * 60 + 59;
+        const checkAt = new Date(`${date}T00:00:00`);
+        checkAt.setHours(Math.floor(checkMin / 60), checkMin % 60, 0, 0);
+        const buffer = Number(seller.advanceBookingBuffer) || 0;
+        const hours = buffer <= 0 ? 0 : seller.advanceBookingBufferUnit === 'hours' ? buffer : (buffer * 24) + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
+        return checkAt.getTime() >= Date.now() + hours * 60 * 60 * 1000;
+    };
+
+    // Online booking "Edit": opens the seller's View Details page in update mode (like the offline booking update).
+    const handleEditClick = async (booking) => {
+        const service = (booking.services || []).find(s => s?.seller) || {};
+        const sellerId = String(service.seller?._id || service.seller || '');
+        const categoryId = String(service.category?._id || service.category || '');
+        if (!sellerId || !categoryId) {
+            toast.error('This booking cannot be edited.');
+            return;
+        }
+        toast.loading('Opening booking...', { id: 'edit' });
+        try {
+            const [sellers, types] = await Promise.all([
+                eventConfigApi.searchSellers({ categories: [categoryId] }),
+                eventConfigApi.getEventTypes().catch(() => []),
+            ]);
+            const seller = (Array.isArray(sellers) ? sellers : []).find(s => String(s._id) === sellerId);
+            if (!seller) {
+                toast.error('This seller is not available right now.', { id: 'edit' });
+                return;
+            }
+            const bookedDate = booking.eventDate ? new Date(booking.eventDate).toISOString().slice(0, 10) : '';
+            if (!isBeforeSellerNotice(seller, bookedDate, booking.eventTime)) {
+                toast.error("This booking can't be edited now. The seller's advance booking notice time has started.", { id: 'edit' });
+                return;
+            }
+            // Advance (any payment) received: Booking Date & Time Slot can't be changed.
+            const dateTimeLocked = (Number(booking.amountPaid) || 0) > 0
+                || ['ADVANCE_PAID', 'PAID', 'REFUNDED'].includes(booking.paymentStatus);
+            const multipleEvents = (booking.multipleEvents || []).map(({ id, typeId, typeName, date, time, remarks }) => ({ id, typeId, typeName, date, time, remarks }));
+            const type = (Array.isArray(types) ? types : []).find(t => t.name === booking.eventType);
+            const eventInfo = booking.eventInfo || {};
+            // Booked products: restored on the View Details page (kept apart from the normal Plan My Event selection).
+            sessionStorage.setItem(`jalapino_online_booking_edit_products_${booking._id}`, JSON.stringify((booking.selectedProducts || [])
+                .filter(line => line?.productId)
+                .map(line => ({
+                    productId: String(line.productId?._id || line.productId),
+                    quantity: Number(line.quantity) || 1,
+                    selectedColors: line.selectedColors || [],
+                    ...(line.selectedVariant ? { selectedVariant: line.selectedVariant } : {}),
+                    selectedAddOns: (line.selectedAddOns || []).map(({ name, price, isFixed }) => ({ name, price, ...(isFixed ? { isFixed } : {}) })),
+                }))));
+            toast.dismiss('edit');
+            // Same Plan My Event page as a new booking, with this seller opened (like the offline booking update).
+            navigate('/plan-my-event', {
+                state: {
+                    openSeller: seller,
+                    onlineBookingEdit: { _id: booking._id, bookingId: booking.bookingId, sellerId, amountPaid: Number(booking.amountPaid) || 0, dateTimeLocked },
+                    onlineEditView: {
+                        selectedType: type ? (type.value || type._id) : (booking.eventType || ''),
+                        filterDate: multipleEvents.length > 0 ? '' : bookedDate,
+                        filterEndDate: '',
+                        filterTime: multipleEvents.length > 0 ? '' : (booking.eventTime || ''),
+                        filterMultipleDates: multipleEvents,
+                        filterRemarks: booking.remarks || '',
+                        eventInfo: { ...eventInfo, noOfGuests: eventInfo.noOfGuests || booking.guestCount || '' },
+                    },
+                },
+            });
+        } catch (error) {
+            toast.error(error?.response?.data?.message || 'Could not open the booking. Please try again.', { id: 'edit' });
+        }
+    };
+
+    // Earlier Edit popup (kept as it was).
+    // eslint-disable-next-line no-unused-vars
+    const openEditPopup = (booking) => {
         setEditingEvent(booking);
         setEditFormData({
             guestCount: booking.guestCount || '',
@@ -492,11 +584,12 @@ const OrdersPage = () => {
         }
     };
 
-    const handleRemainingPayment = async (booking) => {
+    // requestedAmount: amount the seller asked for (Reservations "Send to Customer"); else the full remaining balance.
+    const handleRemainingPayment = async (booking, requestedAmount) => {
         try {
             toast.loading("Initiating Gateway...", { id: 'payment' });
             
-            const remainingAmount = getEventRemainingDue(booking);
+            const remainingAmount = requestedAmount > 0 ? Math.min(requestedAmount, getEventRemainingDue(booking)) : getEventRemainingDue(booking);
 
             const rzpRes = await customerApi.createRazorpayOrder(booking._id, { amount: remainingAmount });
             
@@ -523,7 +616,7 @@ const OrdersPage = () => {
                         const updated = data?.result || data?.data;
                         toast.success("Remaining Payment successful!", { id: 'payment' });
                         setEventBookings(prev => prev.map(b => b._id === booking._id
-                            ? { ...b, ...(updated ? { paymentStatus: updated.paymentStatus, overallStatus: updated.overallStatus, amountPaid: updated.amountPaid } : { paymentStatus: 'PAID' }) }
+                            ? { ...b, ...(requestedAmount > 0 ? { balanceRequest: undefined, paymentMode: 'ONLINE' } : {}), ...(updated ? { paymentStatus: updated.paymentStatus, overallStatus: updated.overallStatus, amountPaid: updated.amountPaid } : { paymentStatus: 'PAID' }) }
                             : b));
                     } catch (err) {
                         toast.error(err?.response?.data?.message || "Failed to confirm payment.", { id: 'payment' });
@@ -1249,6 +1342,21 @@ const OrdersPage = () => {
                                                     <span className={`text-xs font-extrabold ${color}`}>₹{Number(value).toLocaleString('en-IN')}/-</span>
                                                 </div>
                                             ))}
+                                            {/* Each amount received: payment mode + date & time (DB) */}
+                                            {Array.isArray(booking.paymentHistory) && booking.paymentHistory.length > 0 && (
+                                                <div className="mt-1.5 border-t border-slate-100 pt-1.5 space-y-1">
+                                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment History</p>
+                                                    {booking.paymentHistory.map((p, i) => (
+                                                        <div key={i} className="flex justify-between items-start gap-3">
+                                                            <span className="text-[11px] font-semibold text-slate-500">
+                                                                {i + 1}. {{ Cash: 'Cash', UPI: 'Physical Payment UPI', Online: 'Online (Razorpay)' }[p.mode] || p.mode}
+                                                                <span className="block text-[10px] font-medium text-slate-400">{p.at ? new Date(p.at).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '-'}</span>
+                                                            </span>
+                                                            <span className="shrink-0 text-xs font-extrabold text-emerald-700">₹{Number(p.amount).toLocaleString('en-IN')}/-</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </div>
                                     );
                                 })()}
@@ -1332,6 +1440,24 @@ const OrdersPage = () => {
 
                             {booking.overallStatus !== 'CANCELLED' && booking.overallStatus !== 'PAYMENT_PENDING' && (booking.bookingSource !== 'OFFLINE' || booking.overallStatus === 'COMPLETED') && (
                                 <div className="flex gap-2 border-t border-slate-100 pt-3 flex-wrap">
+                                    {/* Online booking: amount the seller requested (Reservations) - paid online */}
+                                    {booking.bookingSource !== 'OFFLINE' && ['CONFIRMED', 'COMPLETED'].includes(booking.overallStatus) && Number(booking.balanceRequest?.amount) > 0 && getEventRemainingDue(booking) > 0 && (() => {
+                                        const requested = Math.min(Number(booking.balanceRequest.amount), getEventRemainingDue(booking));
+                                        return (
+                                            <div className="w-full mb-1 space-y-1.5">
+                                                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                                                    💰 The seller has requested ₹{requested.toLocaleString('en-IN')} for this booking. Balance ₹{getEventRemainingDue(booking).toLocaleString('en-IN')}.
+                                                </div>
+                                                <button
+                                                    onClick={() => handleRemainingPayment(booking, requested)}
+                                                    className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white py-2.5 rounded-xl text-xs font-bold transition-all shadow-md shadow-amber-200"
+                                                >
+                                                    <CreditCard size={14} />
+                                                    Pay ₹{requested.toLocaleString('en-IN')} Online
+                                                </button>
+                                            </div>
+                                        );
+                                    })()}
                                     {booking.paymentStatus === 'ADVANCE_PAID' && booking.overallStatus === 'COMPLETED' && sellersAllow(booking, 'acceptsRazorpay') && (
                                         <button 
                                             onClick={() => handleRemainingPayment(booking)}

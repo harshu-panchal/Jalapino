@@ -206,6 +206,8 @@ export const getEventReservations = async (req, res) => {
                 // sees the correct COD amount to collect.
                 amountPaid: Number(booking.amountPaid) || 0,
                 codAmountCollected: Number(booking.codAmountCollected) || 0,
+                // Online booking: amount the seller asked the customer to pay now (null = no request).
+                balanceRequest: booking.bookingSource !== 'OFFLINE' && Number(booking.balanceRequest?.amount) > 0 ? booking.balanceRequest : null,
                 // Offline booking: the Physical Payment part of codAmountCollected (the rest is cash).
                 ...(booking.bookingSource === 'OFFLINE' ? { offlineUpi: getOfflineUpiPart(booking) } : {}),
                 overallStatus: booking.overallStatus || 'PENDING',
@@ -452,6 +454,45 @@ export const rejectPhysicalPayment = async (req, res) => {
     }
 };
 
+// Online booking: the seller asks the customer to pay an amount now ("Custom" part or the full "Balance Amount").
+// The customer pays it online from My Orders (same Razorpay payment); it is added to the booking.
+export const requestEventBalancePayment = async (req, res) => {
+    try {
+        const sellerId = req.user.sellerId || req.user.id;
+        const booking = await EventBooking.findOne({ _id: req.params.id, "services.seller": sellerId });
+        if (!booking) return handleResponse(res, 404, 'Reservation not found');
+        if (booking.bookingSource === 'OFFLINE' || !['CONFIRMED', 'COMPLETED'].includes(booking.overallStatus)) {
+            return handleResponse(res, 400, 'Payment request is only for confirmed or completed online bookings.');
+        }
+        const balance = Math.round(((Number(booking.totalAmount) || 0) - (Number(booking.amountPaid) || 0)) * 100) / 100;
+        if (!(balance > 0)) return handleResponse(res, 400, 'No balance is due for this booking.');
+        const amount = Math.round((Number(req.body?.amount) || 0) * 100) / 100;
+        if (!(amount >= 1) || amount > balance) {
+            return handleResponse(res, 400, `Enter an amount between ₹1 and ₹${balance.toLocaleString('en-IN')}.`);
+        }
+        const Seller = (await import('../models/seller.js')).default;
+        const seller = await Seller.findById(sellerId).select('acceptsRazorpay').lean();
+        if (seller?.acceptsRazorpay === false) return handleResponse(res, 400, 'Online payment is not enabled for your shop.');
+        booking.balanceRequest = { amount, requestedAt: new Date() };
+        await booking.save();
+        try {
+            const { emitCustomerNotification } = await import('../modules/notifications/notification.service.js');
+            emitCustomerNotification('EVENT_BOOKING_REMAINING_PAYMENT_DUE', {
+                userId: booking.customer,
+                bookingId: booking._id,
+                // Each new request is its own notification (not skipped as a duplicate of the earlier request).
+                messageCreatedAt: new Date(booking.balanceRequest.requestedAt).toISOString(),
+                title: 'Payment Requested',
+                message: `The seller has requested ₹${amount.toLocaleString('en-IN')} for booking ${booking.bookingId || ''}. Please pay from My Orders.`,
+            });
+        } catch (e) { console.error('Payment request notification error:', e); }
+        return handleResponse(res, 200, 'Payment request sent to the customer.', { balanceRequest: booking.balanceRequest });
+    } catch (error) {
+        console.error('requestEventBalancePayment error:', error);
+        return handleResponse(res, 500, 'Failed to send the payment request');
+    }
+};
+
 export const confirmCODPayment = async (req, res) => {
     try {
         const sellerId = req.user.sellerId || req.user.id;
@@ -498,6 +539,10 @@ export const confirmCODPayment = async (req, res) => {
         const offlinePayLog = booking.bookingSource === 'OFFLINE' && booking.offlineBill && codPart > 0
             ? [...(await import('./eventBookingController.js')).getOfflinePaymentLog(booking), { mode: offlineMode === 'PHYSICAL' || (!offlineMode && booking.paymentMode === 'PHYSICAL' && booking.physicalPaymentRef) ? 'UPI' : 'Cash', amount: codPart, at: new Date() }]
             : null;
+        // Online booking: this Cash (COD) / QR amount in the payment history (mode, amount, date & time).
+        if (!offlinePayLog && booking.bookingSource !== 'OFFLINE' && codPart > 0) {
+            booking.cashPayments = [...(booking.cashPayments || []), { mode: booking.paymentMode === 'PHYSICAL' && booking.physicalPaymentRef ? 'UPI' : 'Cash', amount: codPart, at: new Date() }];
+        }
         if (codPart > 0) {
             booking.amountPaid = Math.round(((Number(booking.amountPaid) || 0) + codPart) * 100) / 100;
             booking.codAmountCollected = Math.round(((Number(booking.codAmountCollected) || 0) + codPart) * 100) / 100;

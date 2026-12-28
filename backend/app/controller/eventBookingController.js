@@ -441,6 +441,33 @@ export const createEventBooking = async (req, res) => {
         if (accessSeller?.bookingMode === 'offline') {
             return handleResponse(res, 400, "Online booking is not available for this seller.");
         }
+        // Orders "Edit" (online booking): the same booking is updated, not a new one.
+        const editBookingId = req.body?.editBookingId;
+        let editBooking = null;
+        if (editBookingId) {
+            editBooking = mongoose.Types.ObjectId.isValid(editBookingId) ? await EventBooking.findById(editBookingId) : null;
+            if (!editBooking || String(editBooking.customer) !== String(customerId)) {
+                return handleResponse(res, 404, 'Booking not found');
+            }
+            if (editBooking.bookingSource === 'OFFLINE' || !['PENDING', 'PAYMENT_PENDING', 'CONFIRMED'].includes(editBooking.overallStatus)) {
+                return handleResponse(res, 400, 'This booking can no longer be edited.');
+            }
+            if (!(editBooking.services || []).some(s => String(s.seller) === String(sellerId))) {
+                return handleResponse(res, 400, 'Seller cannot be changed while editing a booking.');
+            }
+            // Edit is allowed only before the seller's advance booking notice (buffer) of the booked date/time starts.
+            const editSeller = await Seller.findById(sellerId).select('advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime shopTimingsEnabled shopOpeningTime shopClosingTime').lean();
+            const bookedDateStr = editBooking.eventDate ? new Date(editBooking.eventDate).toISOString().slice(0, 10) : '';
+            if (editSeller && bookedDateStr && !isBookingWithinAdvanceNotice(editSeller, bookedDateStr, editBooking.eventTime)) {
+                return handleResponse(res, 400, "This booking can't be edited now. The seller's advance booking notice time has started.");
+            }
+            // Advance (any payment) received: booked date & time slot stay as they are.
+            const dateTimeLocked = (Number(editBooking.amountPaid) || 0) > 0
+                || ['ADVANCE_PAID', 'PAID', 'REFUNDED'].includes(editBooking.paymentStatus);
+            if (dateTimeLocked) {
+                eventData = { ...(eventData || {}), date: bookedDateStr, time: editBooking.eventTime, multipleEvents: JSON.parse(JSON.stringify(editBooking.multipleEvents || [])) };
+            }
+        }
 
         const baseAmount = Number(amount || 0);
         if (!Number.isFinite(baseAmount) || baseAmount < 0) {
@@ -613,7 +640,7 @@ export const createEventBooking = async (req, res) => {
                 }
             }
 
-            const capacityResult = await findEventCapacityConflict({ seller, sellerId, eventDateStr, requestedTime, selectedShop, selectedProductLines, requestedGuests });
+            const capacityResult = await findEventCapacityConflict({ seller, sellerId, eventDateStr, requestedTime, selectedShop, selectedProductLines, requestedGuests, excludeBookingId: editBooking?._id || null });
             if (capacityResult.error) return handleResponse(res, 400, capacityResult.error);
             selectedShop = capacityResult.selectedShop;
         }
@@ -677,6 +704,47 @@ export const createEventBooking = async (req, res) => {
         const advancePercentage = Number(seller?.advancePaymentPercentage || 0);
         const calculatedAdvance = advancePercentage > 0 ? Math.round((calculatedTotalAmount * advancePercentage) / 100) : 0;
 
+        // Orders "Edit": update the same booking (booking no., status and payments stay).
+        if (editBooking) {
+            const paidBefore = Number(editBooking.amountPaid) || 0;
+            if (calculatedTotalAmount < paidBefore - 0.5) {
+                return handleResponse(res, 400, `New total ₹${calculatedTotalAmount} cannot be less than the amount already paid ₹${paidBefore}.`);
+            }
+            editBooking.eventType = eventData.eventType || editBooking.eventType;
+            editBooking.eventDate = new Date(primaryDate || editBooking.eventDate);
+            editBooking.eventTime = eventData.time || editBooking.eventTime;
+            editBooking.remarks = eventData.remarks || (eventData.multipleEvents && eventData.multipleEvents[0]?.remarks) || '';
+            editBooking.multipleEvents = eventData.multipleEvents || [];
+            editBooking.eventInfo = eventData.eventInfo || {};
+            editBooking.selectedProducts = selectedProductLines;
+            editBooking.selectedShop = selectedShop ? {
+                uniqueCode: String(selectedShop.uniqueCode || '').trim(),
+                shopNo: String(selectedShop.shopNo || '').trim(),
+                bookingType: String(selectedShop.bookingType || '').trim(),
+                capacityType: String(selectedShop.capacityType || '').trim(),
+                minimum: Number(selectedShop.minimum || 0),
+                maximum: Number(selectedShop.maximum || 0),
+                totalCapacity: Number(selectedShop.totalCapacity || 0)
+            } : undefined;
+            // Advance amount changes only while nothing is paid.
+            if (paidBefore <= 0) {
+                editBooking.advancePaymentAmount = calculatedAdvance;
+                editBooking.advancePaymentPercentage = advancePercentage;
+            }
+            editBooking.location = { address: eventData.location || (eventData.eventInfo && eventData.eventInfo.functionLocation) || editBooking.location?.address || 'Pending Address' };
+            editBooking.guestCount = parseInt(eventData.guestCount, 10) || 1;
+            if (eventData.budget !== undefined) editBooking.budget = parseInt(eventData.budget, 10) || 0;
+            // Seller's status / quotation on the service stay; only the customer's choices are updated.
+            services.forEach(service => {
+                const current = (editBooking.services || []).find(s => String(s.seller) === String(service.seller));
+                if (current) current.preferences = service.preferences;
+            });
+            editBooking.totalAmount = calculatedTotalAmount;
+            if (paidBefore > 0) editBooking.paymentStatus = paidBefore >= calculatedTotalAmount - 0.5 ? 'PAID' : 'ADVANCE_PAID';
+            const updatedBooking = await editBooking.save();
+            return handleResponse(res, 200, 'Event booking updated successfully', updatedBooking);
+        }
+
         const newBooking = new EventBooking({
             bookingId: bookingId,
             customer: customerId,
@@ -731,6 +799,27 @@ export const createEventBooking = async (req, res) => {
     }
 };
 
+// Seller panel Reservations "Update Bill" on an online booking: the same update as the customer's Orders "Edit"
+// (same checks, prices, buffer and date/time lock), for the seller's own booking.
+export const sellerUpdateOnlineEventBooking = async (req, res) => {
+    try {
+        const sellerId = String(req.user?.sellerId || req.user?.id || req.user?._id || '');
+        const booking = mongoose.Types.ObjectId.isValid(req.params.id)
+            ? await EventBooking.findById(req.params.id).select('customer services bookingSource').lean()
+            : null;
+        if (!booking || !(booking.services || []).some(s => String(s.seller) === sellerId)) {
+            return handleResponse(res, 404, 'Booking not found');
+        }
+        if (booking.bookingSource === 'OFFLINE') {
+            return handleResponse(res, 400, 'This booking can no longer be edited.');
+        }
+        return createEventBooking({ body: { ...(req.body || {}), sellerId, editBookingId: String(req.params.id) }, user: { id: String(booking.customer) } }, res);
+    } catch (error) {
+        console.error('Seller online booking update error:', error);
+        return handleResponse(res, 500, 'Failed to update booking');
+    }
+};
+
 // Get customer's event bookings
 export const getMyEventBookings = async (req, res) => {
     try {
@@ -740,7 +829,8 @@ export const getMyEventBookings = async (req, res) => {
             .populate('services.seller', 'name businessName shopName address locality city pincode mobile phone accountRefundEnabled physicalPaymentEnabled paymentQrCode paymentUpiId acceptsCOD acceptsRazorpay gstNumber mixPaymentEnabled')
             .populate('selectedProducts.productId', 'name')
             .sort({ createdAt: -1 });
-        return handleResponse(res, 200, 'Event bookings fetched successfully', bookings);
+        // Orders + bill PDF: each amount received (mode, date & time)
+        return handleResponse(res, 200, 'Event bookings fetched successfully', bookings.map(b => ({ ...b.toJSON(), paymentHistory: getEventPaymentHistory(b) })));
     } catch (error) {
         return handleResponse(res, 500, 'Failed to fetch event bookings');
     }
@@ -1089,7 +1179,7 @@ export const processPaymentForBooking = async (req, res) => {
         // COMPLETED booking: only the remaining balance (after advance) can be paid.
         // Mix Payment: a COMPLETED COD booking (nothing paid yet) can also take an online part.
         const isRemainingAfterCompletion = booking.overallStatus === 'COMPLETED'
-            && (Number(booking.amountPaid) > 0 || await isMixCodAfterCompletion(booking));
+            && (Number(booking.amountPaid) > 0 || Number(booking.balanceRequest?.amount) > 0 || await isMixCodAfterCompletion(booking));
         if (booking.overallStatus === 'CANCELLED' || (booking.overallStatus === 'COMPLETED' && !isRemainingAfterCompletion)) {
             return handleResponse(res, 400, 'Booking can no longer be paid');
         }
@@ -1131,7 +1221,8 @@ export const processPaymentForBooking = async (req, res) => {
         // 3. First payment only: the slot must still be free (another customer may
         //    have paid first). If not, give this money back right away.
         // (Not for a COMPLETED booking: the event is already done.)
-        const unavailable = booking.overallStatus === 'COMPLETED' ? null : await checkEventBookingStillAvailable(booking);
+        // (Nor for an amount the seller requested: the booking is already accepted by the seller.)
+        const unavailable = booking.overallStatus === 'COMPLETED' || Number(booking.balanceRequest?.amount) > 0 ? null : await checkEventBookingStillAvailable(booking);
         if (unavailable) {
             try {
                 await razorpay.payments.refund(razorpay_payment_id, { amount: Math.round(Number(rzpPayment.amount || 0)) });
@@ -1151,6 +1242,7 @@ export const processPaymentForBooking = async (req, res) => {
         }];
         booking.amountPaid = Math.round(((Number(booking.amountPaid) || 0) + amount) * 100) / 100;
         booking.paymentHoldUntil = undefined;
+        booking.balanceRequest = undefined; // seller's payment request (if any) is done
         booking.paymentMode = 'ONLINE';
         const total = Number(booking.totalAmount) || 0;
         booking.paymentStatus = booking.amountPaid >= total - 0.5 ? 'PAID' : 'ADVANCE_PAID';
@@ -1352,9 +1444,9 @@ export const getSellerBookedSlots = async (req, res) => {
             overallStatus: { $nin: ['CANCELLED', 'REJECTED'] }
         }).select('eventTime multipleEvents selectedProducts selectedShop amountPaid paymentStatus paymentMode overallStatus bookingSource'), Seller.findById(sellerId).select('shopsAtLocation').lean()]);
         // Only paid bookings hold a slot (unpaid requests don't lock the calendar).
-        // Offline booking being edited by the seller: its own slot is not shown as booked.
+        // Offline booking being edited by the seller (or online booking edited from Orders): its own slot is not shown as booked.
         const paidBookings = bookings.filter(b => isEventBookingCalendarLocked(b)
-            && !(editBookingId && b.bookingSource === 'OFFLINE' && String(b._id) === String(editBookingId)));
+            && !(editBookingId && String(b._id) === String(editBookingId)));
 
         const sellerShops = Array.isArray(sellerConfig?.shopsAtLocation) ? sellerConfig.shopsAtLocation : [];
         const resolveBookingShop = (booking) => {
@@ -1747,6 +1839,23 @@ export const getOfflinePaymentLog = (booking) => {
     const { cash, upi } = getOfflinePaidParts(booking);
     const at = booking?.offlineBill?.lastPaidAt || booking?.createdAt || null;
     return [cash > 0 && { mode: 'Cash', amount: cash, at }, upi > 0 && { mode: 'UPI', amount: upi, at }].filter(Boolean);
+};
+
+// Customer Orders (online + offline booking): each amount received with its mode and date & time.
+// Online booking: Cash / QR from cashPayments + each Razorpay payment. Older amounts without a record: one row without time.
+export const getEventPaymentHistory = (booking) => {
+    if (booking?.bookingSource === 'OFFLINE' && booking.offlineBill) return getOfflinePaymentHistory(booking);
+    const sum = (list) => offRound2(list.reduce((s, p) => s + (Number(p.amount) || 0), 0));
+    const cash = (Array.isArray(booking?.cashPayments) ? booking.cashPayments : []).filter(p => Number(p.amount) > 0).map(p => ({ mode: p.mode === 'UPI' ? 'UPI' : 'Cash', amount: offRound2(p.amount), at: p.at || null }));
+    const online = (booking?.razorpayPayments || []).filter(p => Number(p.amount) > 0).map(p => ({ mode: 'Online', amount: offRound2(p.amount), at: p.paidAt || null }));
+    const cod = offRound2(Math.min(Number(booking?.amountPaid) || 0, Number(booking?.codAmountCollected) || 0));
+    const cashOld = offRound2(cod - sum(cash));
+    const onlineOld = offRound2((Number(booking?.amountPaid) || 0) - cod - sum(online));
+    const old = [
+        cashOld > 0.01 && { mode: String(booking?.paymentMode || '').toUpperCase() === 'PHYSICAL' && booking?.physicalPaymentRef ? 'UPI' : 'Cash', amount: cashOld, at: null },
+        onlineOld > 0.01 && { mode: 'Online', amount: onlineOld, at: null },
+    ].filter(Boolean);
+    return [...old, ...[...cash, ...online].sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0))];
 };
 
 // Bill PDF: payment history = Cash / Physical Payment UPI (above) + each Razorpay payment, oldest first.

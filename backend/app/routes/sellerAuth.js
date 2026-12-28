@@ -10,7 +10,7 @@ import {
 } from "../controller/sellerAuthController.js";
 import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer, listOfflineQuotations, getOfflineQuotation, saveOfflineQuotation } from "../controller/sellerController.js";
 import { getSellerStats, getSellerEarnings } from "../controller/sellerStatsController.js";
-import { createOfflineEventBooking, createOfflineRazorpayOrder, cancelOfflineEventBooking, getOfflineBookingPayment, getOfflineBookingBill, updateOfflineBookingQuantities, createOfflinePaymentLink, getOfflinePaymentLinkStatus, cancelOfflinePaymentLink } from "../controller/eventBookingController.js";
+import { sellerUpdateOnlineEventBooking, createOfflineEventBooking, createOfflineRazorpayOrder, cancelOfflineEventBooking, getOfflineBookingPayment, getOfflineBookingBill, updateOfflineBookingQuantities, createOfflinePaymentLink, getOfflinePaymentLinkStatus, cancelOfflinePaymentLink } from "../controller/eventBookingController.js";
 import { getMySellerPlans, createSellerPlanOrder, verifySellerPlanPayment } from "../controller/sellerPlanController.js";
 import { getSellerWalletSummaryController } from "../controller/adminFinanceController.js";
 import { saveFcmToken } from "../modules/notifications/notification.controller.js";
@@ -81,6 +81,8 @@ router.post("/offline-bookings/razorpay/link", verifyToken, allowRoles("seller")
 router.get("/offline-bookings/razorpay/link/:linkId", verifyToken, allowRoles("seller"), getOfflinePaymentLinkStatus);
 router.post("/offline-bookings/razorpay/link/:linkId/cancel", verifyToken, allowRoles("seller"), cancelOfflinePaymentLink);
 router.post("/offline-bookings", verifyToken, allowRoles("seller"), createOfflineEventBooking);
+// Reservations "Update Bill" on an online booking (same update as the customer's Orders "Edit").
+router.put("/event-bookings/:id/online-update", verifyToken, allowRoles("seller"), sellerUpdateOnlineEventBooking);
 router.get("/offline-bookings/:id/bill", verifyToken, allowRoles("seller"), getOfflineBookingBill);
 router.get("/offline-bookings/:id/payment", verifyToken, allowRoles("seller"), getOfflineBookingPayment);
 router.post("/offline-bookings/:id/cancel", verifyToken, allowRoles("seller"), cancelOfflineEventBooking);

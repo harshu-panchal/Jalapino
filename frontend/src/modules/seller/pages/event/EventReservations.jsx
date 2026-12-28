@@ -346,6 +346,25 @@ const EventReservations = () => {
             setLoadingResId(null);
         }
     };
+    // Online booking: ask the customer to pay an amount now ("Custom" or the full "Balance Amount"); paid online from My Orders.
+    const [balReq, setBalReq] = useState({ id: null, mode: 'balance', amount: '' });
+    const [balReqLoading, setBalReqLoading] = useState(false);
+    const handleSendBalanceRequest = async (res, amount) => {
+        if (balReqLoading) return;
+        setBalReqLoading(true);
+        try {
+            const data = await sellerEventApi.requestBalancePayment(res._id, amount);
+            const balanceRequest = data?.result?.balanceRequest || { amount, requestedAt: new Date().toISOString() };
+            setReservations(prev => prev.map(r => r._id === res._id ? { ...r, balanceRequest } : r));
+            setSelectedRes(prev => prev?._id === res._id ? { ...prev, balanceRequest } : prev);
+            setBalReq({ id: null, mode: 'balance', amount: '' });
+            alert(`Payment request of ₹${Number(amount).toLocaleString('en-IN')} sent to the customer.`);
+        } catch (error) {
+            alert(error?.response?.data?.message || 'Failed to send the payment request');
+        } finally {
+            setBalReqLoading(false);
+        }
+    };
     // QR verified: amount = advance if the booking has an advance, else the full amount.
     const qrPart = (r) => {
         const total = Number(r?.amount || r?.totalAmount || 0);
@@ -364,6 +383,80 @@ const EventReservations = () => {
             navigate('/seller/offline-booking/checkout', { state: checkout });
         } catch (error) {
             alert(error?.response?.data?.message || error.message || 'Could not open the booking');
+            setUpdateLoading(false);
+        }
+    };
+    // Online booking: "Update Bill" opens the user app Plan My Event View Details page with this booking (same rules as the customer's Orders "Edit").
+    const canUpdateOnline = (r) => r?.bookingSource !== 'OFFLINE' && ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED'].includes(r?.overallStatus);
+    const handleUpdateOnline = async () => {
+        if (updateLoading) return;
+        setUpdateLoading(true);
+        try {
+            const r = selectedRes;
+            const sellerId = String(sellerUser?._id || sellerUser?.id || '');
+            const [types, sellersRes] = await Promise.all([
+                axiosInstance.get('/event-config/types').then(x => x.data?.results || x.data?.data || x.data || []).catch(() => []),
+                axiosInstance.get('/events/sellers/search', { params: { q: sellerUser?.shopName || sellerUser?.name || '' } }).catch(() => null),
+            ]);
+            const seller = (Array.isArray(sellersRes?.data?.result) ? sellersRes.data.result : []).find(s => String(s._id) === sellerId);
+            if (!seller) throw new Error('Your shop is not available in Plan My Event right now.');
+            const type = (Array.isArray(types) ? types : []).find(t => t.name === r.eventType);
+            const bookedDate = r.eventDate ? new Date(r.eventDate).toISOString().slice(0, 10) : '';
+            const multipleEvents = (r.multipleEvents || []).map(({ id, typeId, typeName, date, time, remarks }) => ({ id, typeId, typeName, date, time, remarks }));
+            // Same rule as the customer "Edit": only before the seller's advance booking notice (buffer) of the booked date/time starts.
+            if (seller.advanceBookingBufferEnabled && bookedDate) {
+                const toMin = (value) => {
+                    const match = String(value || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+                    if (!match) return null;
+                    let hours = Number(match[1]);
+                    const period = match[3]?.toUpperCase();
+                    if (period === 'PM' && hours !== 12) hours += 12;
+                    if (period === 'AM' && hours === 12) hours = 0;
+                    return hours * 60 + Number(match[2] || 0);
+                };
+                const parts = String(r.eventTime || '').split('-').map(p => p.trim()).filter(Boolean);
+                const openMin = toMin(seller.shopOpeningTime);
+                const closeMin = toMin(seller.shopClosingTime);
+                const shopTiming = seller.shopTimingsEnabled && openMin !== null && closeMin !== null && openMin < closeMin;
+                let checkMin = shopTiming ? (parts.length > 0 ? toMin(parts[parts.length - 1]) : closeMin) : (parts.length > 0 ? toMin(parts[0]) : null);
+                if (checkMin === null) checkMin = 23 * 60 + 59;
+                const checkAt = new Date(`${bookedDate}T00:00:00`);
+                checkAt.setHours(Math.floor(checkMin / 60), checkMin % 60, 0, 0);
+                const buffer = Number(seller.advanceBookingBuffer) || 0;
+                const bufferHours = buffer <= 0 ? 0 : seller.advanceBookingBufferUnit === 'hours' ? buffer : (buffer * 24) + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
+                if (checkAt.getTime() < Date.now() + bufferHours * 60 * 60 * 1000) {
+                    throw new Error("This booking can't be edited now. The seller's advance booking notice time has started.");
+                }
+            }
+            // Advance (any payment) received: Booking Date & Time Slot can't be changed.
+            const dateTimeLocked = (Number(r.amountPaid) || 0) > 0 || ['ADVANCE_PAID', 'PAID', 'REFUNDED'].includes(r.paymentStatus);
+            sessionStorage.setItem(`jalapino_online_booking_edit_products_${r._id}`, JSON.stringify((r.selectedProducts || [])
+                .filter(line => line?.productId)
+                .map(line => ({
+                    productId: String(line.productId?._id || line.productId),
+                    quantity: Number(line.quantity) || 1,
+                    selectedColors: line.selectedColors || [],
+                    ...(line.selectedVariant ? { selectedVariant: line.selectedVariant } : {}),
+                    selectedAddOns: (line.selectedAddOns || []).map(({ name, price, isFixed }) => ({ name, price, ...(isFixed ? { isFixed } : {}) })),
+                }))));
+            const eventInfo = r.eventInfo || {};
+            navigate('/plan-my-event', {
+                state: {
+                    openSeller: seller,
+                    onlineBookingEdit: { _id: r._id, bookingId: r.bookingId, sellerId, amountPaid: Number(r.amountPaid) || 0, dateTimeLocked, bySeller: true },
+                    onlineEditView: {
+                        selectedType: type ? (type.value || type._id) : (r.eventType || ''),
+                        filterDate: multipleEvents.length > 0 ? '' : bookedDate,
+                        filterEndDate: '',
+                        filterTime: multipleEvents.length > 0 ? '' : (r.eventTime || ''),
+                        filterMultipleDates: multipleEvents,
+                        filterRemarks: r.remarks || '',
+                        eventInfo,
+                    },
+                },
+            });
+        } catch (error) {
+            alert(error?.message || 'Could not open the booking');
             setUpdateLoading(false);
         }
     };
@@ -458,6 +551,9 @@ const EventReservations = () => {
     const getBalanceButtons = (res) => (res.bookingSource !== 'OFFLINE' ? [['Save COD Paid', undefined]]
         : sellerUser?.physicalPaymentOfflineEnabled ? [['Save Cash Paid', 'CASH'], ['Save Physical Payment UPI', 'PHYSICAL']]
             : [['Save COD Paid', 'CASH']]);
+
+    // Offline booking with no payment yet (Requested): no "COD Pending" badge and no Save buttons (payment is taken on the bill).
+    const isOfflineUnpaid = (r) => r?.bookingSource === 'OFFLINE' && getPaidBreakdown(r).paid <= 0;
 
     const getPaymentBadge = (res) => {
         if (!res) return { label: 'COD Pending', color: 'bg-amber-100 text-amber-800 border-amber-200', isPendingCOD: true };
@@ -587,7 +683,7 @@ const EventReservations = () => {
                         <div
                             key={`day-${d}`}
                             onClick={() => { setFilterDate(key); setCalMonth(null); }}
-                            className={`aspect-square sm:aspect-auto sm:min-h-[5rem] p-1 sm:p-2 border rounded-lg sm:rounded-xl relative cursor-pointer transition-all ${
+                            className={`min-h-[5.5rem] sm:min-h-[5rem] p-0.5 sm:p-2 border rounded-lg sm:rounded-xl relative cursor-pointer transition-all ${
                                 isSelected ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300' :
                                 isPast ? 'bg-slate-50 opacity-50' :
                                 dayReservations.length > 0 ? 'bg-green-50 border-green-200 hover:border-green-400' :
@@ -597,22 +693,22 @@ const EventReservations = () => {
                             <div className="flex flex-col h-full">
                                 <div className="flex justify-between items-start">
                                     <span className={`font-bold text-xs sm:text-sm leading-none ${isPast ? 'text-slate-400' : dayReservations.length > 0 ? 'text-green-700' : 'text-slate-700'}`}>{d}</span>
-                                    {/* Mobile: colored dot indicator. Desktop: text badge */}
+                                    {/* Booking count (mobile + desktop) */}
                                     {dayReservations.length > 0 && (
-                                        <>
-                                            <span className="sm:hidden w-2 h-2 rounded-full bg-green-400 mt-0.5 shrink-0"></span>
-                                            <span className="hidden sm:inline text-[9px] bg-green-200 text-green-800 px-1.5 py-0.5 rounded-full font-bold">{dayReservations.length}</span>
-                                        </>
+                                        <span className="text-[8px] sm:text-[9px] bg-green-200 text-green-800 px-1 sm:px-1.5 py-0.5 rounded-full font-bold leading-none sm:leading-normal">{dayReservations.length}</span>
                                     )}
                                 </div>
-                                {/* Only show booking pills on desktop */}
-                                <div className="hidden sm:flex mt-1 flex-col gap-0.5">
-                                    {dayReservations.slice(0, 2).map(res => (
-                                        <div key={res._id} className="text-[9px] bg-green-100 text-green-800 px-1.5 py-0.5 rounded leading-tight font-medium truncate">
-                                            {res.eventTime && !(res.bookingSource === 'OFFLINE' && res.eventType === 'Offline Booking') ? `🕐 ${String(res.eventTime).split(' - ')[0]} · ` : ''}
-                                            {res.eventType || ''}
-                                        </div>
-                                    ))}
+                                {/* Booking pills (mobile: time and event type on two lines) */}
+                                <div className="flex mt-1 flex-col gap-0.5">
+                                    {dayReservations.slice(0, 2).map(res => {
+                                        const time = res.eventTime && !(res.bookingSource === 'OFFLINE' && res.eventType === 'Offline Booking') ? String(res.eventTime).split(' - ')[0] : '';
+                                        return (
+                                            <div key={res._id} className="text-[8px] sm:text-[9px] bg-green-100 text-green-800 px-0.5 sm:px-1.5 py-0.5 rounded leading-tight font-medium truncate">
+                                                {time && <span className="block sm:inline truncate"><span className="hidden sm:inline">🕐 </span>{time}<span className="hidden sm:inline"> · </span></span>}
+                                                <span className="block sm:inline truncate">{res.eventType || ''}</span>
+                                            </div>
+                                        );
+                                    })}
                                     {dayReservations.length > 2 && (
                                         <div className="text-[9px] text-green-600 font-bold px-1">+{dayReservations.length - 2}</div>
                                     )}
@@ -623,8 +719,8 @@ const EventReservations = () => {
                 }
                 return (
                     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/40 p-3 sm:p-6" onClick={() => setCalMonth(null)}>
-                        <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex justify-between items-center mb-6">
+                        <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 p-2 sm:p-6 shadow-sm" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex justify-between items-center mb-3 sm:mb-6">
                                 <button type="button" onClick={() => setCalMonth(new Date(y, m - 1, 1))} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
                                     <HiChevronLeft className="w-6 h-6 text-slate-600" />
                                 </button>
@@ -645,7 +741,7 @@ const EventReservations = () => {
                                 <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
                             </div>
 
-                            <div className="grid grid-cols-7 gap-1">
+                            <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
                                 {days}
                             </div>
 
@@ -752,6 +848,7 @@ const EventReservations = () => {
                                         </div>
 
                                         <div className="pt-2.5 flex items-center justify-between gap-2 flex-wrap">
+                                            {!isOfflineUnpaid(res) && (
                                             <div>
                                                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">
                                                     Payment Status
@@ -760,6 +857,7 @@ const EventReservations = () => {
                                                     {paymentBadge.label}
                                                 </span>
                                             </div>
+                                            )}
 
                                             {/* Physical / QR payment: verify UTR */}
                                             {paymentBadge.isPendingQR && (
@@ -773,7 +871,7 @@ const EventReservations = () => {
                                             )}
 
                                             {/* Save Advance Paid (COD) - same as inside the details popup */}
-                                            {paymentBadge.isPendingCOD && getPaidBreakdown(res).paid <= 0 && getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt && (
+                                            {paymentBadge.isPendingCOD && !isOfflineUnpaid(res) && getPaidBreakdown(res).paid <= 0 && getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt && (
                                                 <button
                                                     onClick={(e) => {
                                                         e.stopPropagation();
@@ -788,7 +886,7 @@ const EventReservations = () => {
                                             )}
 
                                             {/* Save COD Paid - COD only, after "Mark as Completed" */}
-                                            {paymentBadge.isPendingCOD && (res.status === 'completed' || !(getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt)) && getBalanceButtons(res).map(([label, mode]) => (
+                                            {paymentBadge.isPendingCOD && !isOfflineUnpaid(res) && (res.status === 'completed' || !(getSecondAmount(res).value > 0 && getSecondAmount(res).value < totalAmt)) && getBalanceButtons(res).map(([label, mode]) => (
                                                 <button
                                                     key={label}
                                                     onClick={(e) => {
@@ -946,9 +1044,11 @@ const EventReservations = () => {
                                 <div className="col-span-1 sm:col-span-2">
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Payment Status</p>
                                     <div className="flex items-center gap-2.5 flex-wrap">
+                                        {!isOfflineUnpaid(selectedRes) && (
                                         <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold border ${getPaymentBadge(selectedRes).color}`}>
                                             {getPaymentBadge(selectedRes).label}
                                         </span>
+                                        )}
                                         {getPaymentBadge(selectedRes).isPendingQR && (
                                             <>
                                                 <span className="text-xs font-semibold text-amber-800">UTR: {selectedRes.physicalPaymentRef || '-'}</span>
@@ -956,7 +1056,7 @@ const EventReservations = () => {
                                                 <button onClick={() => handleRejectQr(selectedRes._id)} disabled={loadingResId === selectedRes._id} className="px-3 py-1 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold disabled:opacity-50">✗ Not Received</button>
                                             </>
                                         )}
-                                        {getPaymentBadge(selectedRes).isPendingCOD && getPaidBreakdown(selectedRes).paid <= 0 && getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0) && (
+                                        {getPaymentBadge(selectedRes).isPendingCOD && !isOfflineUnpaid(selectedRes) && getPaidBreakdown(selectedRes).paid <= 0 && getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0) && (
                                             <button
                                                 onClick={() => handleConfirmCOD(selectedRes._id, 'advance')}
                                                 disabled={loadingResId === selectedRes._id}
@@ -966,7 +1066,7 @@ const EventReservations = () => {
                                                 Save Advance Paid (₹{getSecondAmount(selectedRes).value.toLocaleString('en-IN')} Cash)
                                             </button>
                                         )}
-                                        {getPaymentBadge(selectedRes).isPendingCOD && (selectedRes.status === 'completed' || !(getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0))) && getBalanceButtons(selectedRes).map(([label, mode]) => (
+                                        {getPaymentBadge(selectedRes).isPendingCOD && !isOfflineUnpaid(selectedRes) && (selectedRes.status === 'completed' || !(getSecondAmount(selectedRes).value > 0 && getSecondAmount(selectedRes).value < Number(selectedRes.amount || selectedRes.totalAmount || 0))) && getBalanceButtons(selectedRes).map(([label, mode]) => (
                                             <button
                                                 key={label}
                                                 onClick={() => handleConfirmCOD(selectedRes._id, undefined, mode)}
@@ -1065,8 +1165,8 @@ const EventReservations = () => {
                             <div className="mb-6 bg-slate-50 rounded-2xl p-4 border border-slate-200">
                                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider mb-3 pb-1 border-b border-slate-200 flex items-center justify-between gap-2">
                                     <span>🛍️ Selected Items ({selectedRes.selectedProducts.length})</span>
-                                    {canUpdateBill(selectedRes) && (
-                                        <button type="button" onClick={handleUpdateBill} disabled={updateLoading} className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold normal-case tracking-normal text-amber-700 disabled:opacity-50">{updateLoading ? 'Opening…' : 'Update Bill'}</button>
+                                    {(canUpdateBill(selectedRes) || canUpdateOnline(selectedRes)) && (
+                                        <button type="button" onClick={canUpdateBill(selectedRes) ? handleUpdateBill : handleUpdateOnline} disabled={updateLoading} className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold normal-case tracking-normal text-amber-700 disabled:opacity-50">{updateLoading ? 'Opening…' : 'Update Bill'}</button>
                                     )}
                                 </h3>
                                 <div className="space-y-2">
@@ -1204,6 +1304,45 @@ const EventReservations = () => {
                                 )}
                             </div>
                         )}
+
+                        {/* Online booking: "To be Received Amount" - Custom / Balance Amount, sent to the customer (paid online from My Orders) */}
+                        {selectedRes.bookingSource !== 'OFFLINE' && ['CONFIRMED', 'COMPLETED'].includes(selectedRes.overallStatus) && (() => {
+                            const balance = getPaidBreakdown(selectedRes).balance;
+                            if (!(balance > 0)) return null;
+                            const req = balReq.id === selectedRes._id ? balReq : { id: selectedRes._id, mode: 'balance', amount: '' };
+                            const amount = req.mode === 'balance' ? balance : Math.round((Number(req.amount) || 0) * 100) / 100;
+                            const valid = amount >= 1 && amount <= balance;
+                            const sent = Number(selectedRes.balanceRequest?.amount) > 0 ? selectedRes.balanceRequest : null;
+                            return (
+                                <div className="mt-6 sm:mt-8 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3 sm:p-4">
+                                    <div className="flex items-center justify-between gap-3 text-xs sm:text-sm">
+                                        <span className="font-bold text-slate-800">To be Received Amount</span>
+                                        <span className="font-semibold text-slate-500">Balance Due <b className="text-amber-700">₹{balance.toLocaleString('en-IN')}/-</b></span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <div className="relative min-w-0 flex-1">
+                                            <span className="absolute left-0 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
+                                            <input type="number" min="1" step="0.01" inputMode="decimal" readOnly={req.mode === 'balance'} value={req.mode === 'balance' ? balance : req.amount} onChange={(e) => setBalReq({ id: selectedRes._id, mode: 'custom', amount: e.target.value })} placeholder="Enter amount" className="w-full border-b border-slate-300 bg-transparent py-1.5 pl-4 text-sm text-slate-800 outline-none focus:border-indigo-500" />
+                                        </div>
+                                        <select value={req.mode} onChange={(e) => setBalReq({ id: selectedRes._id, mode: e.target.value, amount: '' })} className="w-32 sm:w-40 border-b border-slate-300 bg-transparent py-1.5 text-sm text-slate-800 outline-none focus:border-indigo-500">
+                                            <option value="custom">Custom</option>
+                                            <option value="balance">Balance Amount</option>
+                                        </select>
+                                    </div>
+                                    {req.mode === 'custom' && req.amount !== '' && !valid && (
+                                        <p className="text-[11px] font-semibold text-rose-600">Enter an amount between ₹1 and ₹{balance.toLocaleString('en-IN')}.</p>
+                                    )}
+                                    {sent && (
+                                        <p className="text-[11px] font-semibold text-amber-800">
+                                            Requested ₹{Number(sent.amount).toLocaleString('en-IN')}{sent.requestedAt ? ` on ${new Date(sent.requestedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}. Waiting for the customer to pay online.
+                                        </p>
+                                    )}
+                                    <button type="button" onClick={() => handleSendBalanceRequest(selectedRes, amount)} disabled={!valid || balReqLoading} className="w-full rounded-xl bg-amber-600 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                                        {balReqLoading ? 'Sending…' : sent ? 'Send New Request to Customer' : 'Send to Customer'}
+                                    </button>
+                                </div>
+                            );
+                        })()}
 
                         <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 mt-6 sm:mt-8">
                             <button 

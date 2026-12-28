@@ -457,6 +457,10 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         navigate('/', { replace: true });
     }, [availableModules?.loaded, availableModules?.planMyEventEnabled, currentLocation?.city, currentLocation?.name, navigate]);
     const [savedView] = useState(() => (isOfflineBooking ? offlineEditView : readSavedPlanMyEventView()));
+    // Orders "Edit" (online booking): the seller page opens at once with the booking's values (not the Plan My Event home first).
+    const routeStateAtOpen = useRouterLocation().state;
+    const [editAtOpen] = useState(() => (!isOfflineBooking && routeStateAtOpen?.onlineBookingEdit?._id && routeStateAtOpen?.openSeller?._id ? routeStateAtOpen : null));
+    const editViewAtOpen = editAtOpen?.onlineEditView || null;
 
     useEffect(() => () => {
         if (!isOfflineBooking && !window.location.pathname.startsWith('/plan-my-event')) {
@@ -492,25 +496,25 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         noOfGuests: '',
         lat: null,
         lng: null,
-        ...(savedView?.eventInfo || {}),
+        ...((editViewAtOpen ? editViewAtOpen.eventInfo : savedView?.eventInfo) || {}),
     });
     const [savingInfo, setSavingInfo] = useState(false);
     const [savedInfo, setSavedInfo] = useState(false);
 
     /* — left sidebar — */
     const [categories, setCategories] = useState([]);
-    const [activeCategory, setActiveCategory] = useState(savedView?.activeCategory || null);
+    const [activeCategory, setActiveCategory] = useState(editAtOpen ? null : (savedView?.activeCategory || null));
     const [catSearch, setCatSearch] = useState('');
     const [loadingCats, setLoadingCats] = useState(true);
 
     /* — top filters — */
     const [eventTypes, setEventTypes] = useState([]);
-    const [selectedType, setSelectedType] = useState(savedView?.selectedType || '');
-    const [filterDate, setFilterDate] = useState(savedView?.filterDate || '');
-    const [filterEndDate, setFilterEndDate] = useState(offlineEditView?.filterEndDate || '');
-    const [filterTime, setFilterTime] = useState(savedView?.filterTime || '');
-    const [filterMultipleDates, setFilterMultipleDates] = useState(savedView?.filterMultipleDates || []);
-    const [filterRemarks, setFilterRemarks] = useState(offlineEditView?.filterRemarks || '');
+    const [selectedType, setSelectedType] = useState((editViewAtOpen || savedView)?.selectedType || '');
+    const [filterDate, setFilterDate] = useState((editViewAtOpen || savedView)?.filterDate || '');
+    const [filterEndDate, setFilterEndDate] = useState((editViewAtOpen || offlineEditView)?.filterEndDate || '');
+    const [filterTime, setFilterTime] = useState((editViewAtOpen || savedView)?.filterTime || '');
+    const [filterMultipleDates, setFilterMultipleDates] = useState((editViewAtOpen || savedView)?.filterMultipleDates || []);
+    const [filterRemarks, setFilterRemarks] = useState((editViewAtOpen || offlineEditView)?.filterRemarks || '');
     const [multiInputDate, setMultiInputDate] = useState('');
     const [multiInputTime, setMultiInputTime] = useState('');
     const [multiInputRemarks, setMultiInputRemarks] = useState('');
@@ -527,7 +531,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
     const [globalSearch, setGlobalSearch] = useState('');
 
     /* — inline detail view — */
-    const [selectedSellerDetail, setSelectedSellerDetail] = useState(savedView?.selectedSellerDetail || null);
+    const [selectedSellerDetail, setSelectedSellerDetail] = useState(editAtOpen ? editAtOpen.openSeller : (savedView?.selectedSellerDetail || null));
 
     /* — dynamic cards state — */
     const [liveStreams, setLiveStreams] = useState([]);
@@ -558,6 +562,8 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
 
     // Opened from a Plan My Event reel "Details": open this product's popup on the seller page.
     const [pendingOpenProductId, setPendingOpenProductId] = useState(null);
+    // Online booking opened from Orders "Edit": the seller page opens in update mode (Update button below View Details).
+    const [onlineBookingEdit, setOnlineBookingEdit] = useState(() => editAtOpen?.onlineBookingEdit || null);
     const embeddedState = React.useMemo(() => ({
         selectedSeller: selectedSellerDetail,
         selectedCategories: [activeCategory?.name || ''],
@@ -581,6 +587,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         openProductId: pendingOpenProductId,
         clearOpenProductId: () => setPendingOpenProductId(null),
         ...(isOfflineBooking ? { offlineMode: true, offlineCustomer, offlineEventDetailsOff: !offlineEventDetailsOn } : {}),
+        ...(!isOfflineBooking && onlineBookingEdit ? { onlineBookingEdit } : {}),
         savingInfo,
         savedInfo,
         eventData: {
@@ -596,7 +603,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
             eventInfo: eventInfo,
         },
         preferences: {}
-    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId, isOfflineBooking, offlineCustomer, offlineEventDetailsOn]);
+    }), [selectedSellerDetail, activeCategory, eventTypes, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks, eventInfo, savingInfo, savedInfo, currentLocation?.latitude, currentLocation?.longitude, pendingOpenProductId, isOfflineBooking, offlineCustomer, offlineEventDetailsOn, onlineBookingEdit]);
 
     /* — banners — */
     const [banners, setBanners] = useState([]);
@@ -872,6 +879,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
     useEffect(() => {
         const marker = `${detailsStoreKey}|${detailsKey}`;
         if (isOfflineBooking) return; // offline: every booking starts empty (not the previous customer's details)
+        if (onlineBookingEdit) return; // online booking edit: keep the booking's own details
         if (loadedDetailsRef.current === marker) return;
         const isFirstLoad = loadedDetailsRef.current === null;
         loadedDetailsRef.current = marker;
@@ -899,7 +907,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         setFilterRemarks(next.filterRemarks);
     }, [detailsKey, detailsStoreKey]);
     useEffect(() => {
-        if (isOfflineBooking || loadedDetailsRef.current !== `${detailsStoreKey}|${detailsKey}`) return;
+        if (isOfflineBooking || onlineBookingEdit || loadedDetailsRef.current !== `${detailsStoreKey}|${detailsKey}`) return;
         // Right after switching, the first run still has the previous category/seller's
         // values on screen - never save those under the new key.
         const pending = pendingDetailsRef.current;
@@ -995,9 +1003,29 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         const pending = routerLocation.state?.openSeller;
         if (!pending || loadingCats) return;
         setPendingOpenProductId(routerLocation.state?.openProductId || null);
+        // Orders "Edit": the booking's event type, date, time and details are filled back.
+        const editInfo = !isOfflineBooking ? routerLocation.state?.onlineBookingEdit : null;
+        // Already filled when the page opened (values the customer changes meanwhile are kept).
+        if (editInfo?._id && routerLocation.state !== editAtOpen) {
+            const view = routerLocation.state?.onlineEditView || {};
+            setSelectedType(view.selectedType || '');
+            setFilterDate(view.filterDate || '');
+            setFilterEndDate(view.filterEndDate || '');
+            setFilterTime(view.filterTime || '');
+            setFilterMultipleDates(Array.isArray(view.filterMultipleDates) ? view.filterMultipleDates : []);
+            setFilterRemarks(view.filterRemarks || '');
+            setEventInfo(prev => ({ ...prev, ...(view.eventInfo || {}) }));
+        }
+        setOnlineBookingEdit(editInfo?._id ? editInfo : null);
         openSellerFromSearch(pending);
-        navigate(routerLocation.pathname, { replace: true, state: {} });
+        // Edit: kept in the page history, so coming back here still opens the same booking in update mode.
+        if (!editInfo?._id) navigate(routerLocation.pathname, { replace: true, state: {} });
     }, [routerLocation.state, routerLocation.pathname, loadingCats, openSellerFromSearch, navigate]);
+
+    // Another seller opened / seller closed: the Orders "Edit" update mode ends (normal booking again).
+    useEffect(() => {
+        if (onlineBookingEdit && String(selectedSellerDetail?._id || '') !== String(onlineBookingEdit.sellerId || '')) setOnlineBookingEdit(null);
+    }, [selectedSellerDetail?._id, onlineBookingEdit]);
 
     useEffect(() => {
         if (!selectedSellerDetail?._id || sellers.length === 0) return;
@@ -1454,6 +1482,8 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                                         </div>
 
                                         {/* Date Section */}
+                                        {/* Orders "Edit" after advance payment: Booking Date & Time Slot are shown but can't be changed. */}
+                                        <fieldset disabled={Boolean(onlineBookingEdit?.dateTimeLocked)} className={`contents${onlineBookingEdit?.dateTimeLocked ? ' [&_input]:cursor-not-allowed [&_select]:cursor-not-allowed [&_button]:cursor-not-allowed' : ''}`}>
                                         {dateMode === 'multiple' && (
                                             <>
                                                 <div className="flex flex-col gap-1">
@@ -1620,6 +1650,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                                                 ✕ Clear Filters
                                             </button>
                                         )}
+                                        </fieldset>
 
                                         {activeCategory && (
                                             <div className="ml-auto self-end pb-1">
@@ -1884,6 +1915,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                             {selectedSellerDetail ? (
                                 <div className="w-full bg-slate-50">
                                     <EventSellerDetailPage
+                                        key={onlineBookingEdit?._id || 'seller-detail'}
                                         embeddedState={embeddedState}
                                         onBack={() => setSelectedSellerDetail(null)}
                                     />

@@ -152,6 +152,19 @@ const eventBookingSchema = new mongoose.Schema({
         amount: Number,
         paidAt: Date
     }],
+    // Online booking: each Cash (COD) / QR amount the seller saved as received (payment history on the bill).
+    cashPayments: [{
+        _id: false,
+        mode: { type: String, trim: true }, // 'Cash' | 'UPI' (QR / Physical Payment)
+        amount: Number,
+        at: Date
+    }],
+    // Online booking: amount the seller asked the customer to pay now (Reservations popup).
+    // The customer pays it online from My Orders; cleared after an online payment.
+    balanceRequest: {
+        amount: { type: Number },
+        requestedAt: { type: Date }
+    },
     // Event date/time at the time of first payment. Refund slabs are counted
     // from this, so moving the date later can't be used to get a bigger refund.
     refundBaseEventDate: { type: Date },
