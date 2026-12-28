@@ -378,8 +378,12 @@ export const closeUnpaidBookingsPastBuffer = async () => {
         return 0;
     }
 };
-export const closeConflictingUnpaidBookings = async (paidBooking) => {
+// Offline booking paid (advance / full): other UNPAID ("Requested") offline bookings of the same seller
+// that no longer fit the same date / slot are closed too (same rules as online). Booking Mode OFF
+// ("Offline Booking", no event date / slot) is never part of this. offlineOnly: online bookings are not touched.
+export const closeConflictingUnpaidBookings = async (paidBooking, { offlineOnly = false } = {}) => {
     try {
+        const offlinePaid = paidBooking?.bookingSource === 'OFFLINE' && paidBooking.eventType !== 'Offline Booking';
         const sellerId = (paidBooking?.services || []).map(s => s.seller).find(Boolean);
         if (!sellerId || !paidBooking.eventDate) return [];
         const dateStr = new Date(paidBooking.eventDate).toISOString().split('T')[0];
@@ -394,7 +398,10 @@ export const closeConflictingUnpaidBookings = async (paidBooking) => {
         const closed = [];
         for (const other of others) {
             if (String(other._id) === String(paidBooking._id) || isEventBookingCalendarLocked(other)) continue;
-            if (other.bookingSource === 'OFFLINE') continue; // seller's own offline booking is never auto-closed
+            const otherOffline = other.bookingSource === 'OFFLINE';
+            // Seller's own offline booking is auto-closed only by another paid offline booking.
+            if (otherOffline && (!offlinePaid || other.eventType === 'Offline Booking')) continue;
+            if (!otherOffline && offlineOnly) continue;
 
             if (hasActivePaymentHold(other)) continue;
             const unavailable = await checkEventBookingStillAvailable(other, { includeHolds: false });
@@ -408,6 +415,7 @@ export const closeConflictingUnpaidBookings = async (paidBooking) => {
             });
             await other.save();
             closed.push(other);
+            if (otherOffline) continue; // walk-in customer's booking was made by the seller: only the seller is told (below)
             emitCustomerNotification('EVENT_BOOKING_REJECTED', {
                 userId: other.customer,
                 bookingId: other._id,
@@ -865,6 +873,30 @@ export const updateEventBooking = async (req, res) => {
             return handleResponse(res, 403, 'Unauthorized');
         }
 
+        // Online booking: amount the seller requested (Reservations) -> customer pays it in Cash (COD) or by QR / UPI.
+        // Only this request changes; the seller saves the amount as received from the Reservations popup.
+        if (req.body?.balanceRequestPay) {
+            const mode = String(req.body.balanceRequestPay.mode || '').toUpperCase();
+            const utr = String(req.body.balanceRequestPay.utr || '').trim();
+            const due = Math.round(((Number(booking.totalAmount) || 0) - (Number(booking.amountPaid) || 0)) * 100) / 100;
+            if (booking.bookingSource === 'OFFLINE' || !['CONFIRMED', 'COMPLETED'].includes(booking.overallStatus) || !(Number(booking.balanceRequest?.amount) > 0) || !(due > 0)) {
+                return handleResponse(res, 400, 'There is no payment request for this booking.');
+            }
+            if (!['COD', 'PHYSICAL'].includes(mode)) return handleResponse(res, 400, 'Invalid payment mode');
+            if (booking.balanceRequest.mode === 'PHYSICAL') return handleResponse(res, 400, 'QR payment is already submitted. The seller will verify it.');
+            if (mode === 'PHYSICAL' && utr.length < 4) return handleResponse(res, 400, 'Please enter the UTR / Transaction ID of your QR payment.');
+            const Seller = (await import('../models/seller.js')).default;
+            const sellerIds = (booking.services || []).map(s => s.seller).filter(Boolean);
+            const sellers = await Seller.find({ _id: { $in: sellerIds } }).select('acceptsCOD physicalPaymentEnabled').lean();
+            if (sellers.length === 0 || (mode === 'COD' ? sellers.some(s => s.acceptsCOD === false) : sellers.some(s => !s.physicalPaymentEnabled))) {
+                return handleResponse(res, 400, mode === 'COD' ? 'Cash on Delivery is not available for this seller.' : 'Physical / QR payment is not available for this seller.');
+            }
+            const cashAmount = Math.min(Number(booking.balanceRequest.amount), due);
+            booking.balanceRequest = { amount: booking.balanceRequest.amount, requestedAt: booking.balanceRequest.requestedAt, mode, cashAmount, ...(mode === 'PHYSICAL' ? { utr } : {}) };
+            await booking.save();
+            return handleResponse(res, 200, mode === 'COD' ? 'The seller will collect this amount in cash.' : 'QR payment submitted. The seller will verify it.', booking);
+        }
+
         // Online payment status can only be set by the verified payment API
         // (/:id/process-payment). Customers can't mark a booking PAID themselves.
         if (paymentStatus && (paymentStatus !== 'PENDING' || (Number(booking.amountPaid) || 0) > 0)) {
@@ -1242,7 +1274,18 @@ export const processPaymentForBooking = async (req, res) => {
         }];
         booking.amountPaid = Math.round(((Number(booking.amountPaid) || 0) + amount) * 100) / 100;
         booking.paymentHoldUntil = undefined;
-        booking.balanceRequest = undefined; // seller's payment request (if any) is done
+        // Mix payment of the seller's request: online part paid now, the cash part (requestMixCash) stays for the seller to save.
+        const mixCash = Math.round((Number(req.body?.requestMixCash) || 0) * 100) / 100;
+        const mixDue = Math.round(((Number(booking.totalAmount) || 0) - booking.amountPaid) * 100) / 100;
+        let keepRequest = null;
+        if (mixCash > 0 && Number(booking.balanceRequest?.amount) > 0 && booking.bookingSource !== 'OFFLINE' && mixDue > 0) {
+            const mixSellers = await Seller.find({ _id: { $in: (booking.services || []).map(s => s.seller).filter(Boolean) } }).select('mixPaymentEnabled acceptsCOD').lean();
+            if (mixSellers.length > 0 && mixSellers.every(s => s.mixPaymentEnabled === true && s.acceptsCOD !== false)) {
+                const cashAmount = Math.min(mixCash, mixDue);
+                keepRequest = { amount: cashAmount, requestedAt: booking.balanceRequest.requestedAt, mode: 'COD', cashAmount };
+            }
+        }
+        booking.balanceRequest = keepRequest || undefined; // seller's payment request (if any) is done
         booking.paymentMode = 'ONLINE';
         const total = Number(booking.totalAmount) || 0;
         booking.paymentStatus = booking.amountPaid >= total - 0.5 ? 'PAID' : 'ADVANCE_PAID';
@@ -2454,17 +2497,21 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
                 ...(Number(editing?.offlineBill?.returned) > 0 || receivedBefore > grandTotal ? { returned: offRound2((Number(editing?.offlineBill?.returned) || 0) + Math.max(0, receivedBefore - grandTotal)) } : {}),
             },
         };
+        // First payment of this offline booking (Requested -> Confirmed): other unpaid (Requested) offline bookings of the same date / slot are rejected.
+        const firstPayment = received > 0 && receivedBefore <= 0;
         if (editing) {
             editing.set(values);
             editing.markModified('eventInfo');
             editing.markModified('offlineBill');
             await editing.save();
+            if (firstPayment) await closeConflictingUnpaidBookings(editing, { offlineOnly: true });
             return handleResponse(res, 200, 'Offline booking updated', editing);
         }
         // Same Invoice No. as on the bill made with Generate Bill (if it is free); otherwise a new one.
         const wantedNo = String(req.body?.invoiceNo || '').trim();
         const bookingId = /^EVT-\d{13}$/.test(wantedNo) && !(await EventBooking.exists({ bookingId: wantedNo })) ? wantedNo : `EVT-${Date.now()}`;
         const booking = await EventBooking.create({ ...values, bookingId });
+        if (firstPayment) await closeConflictingUnpaidBookings(booking, { offlineOnly: true });
         return handleResponse(res, 201, 'Offline booking saved', booking);
     } catch (error) {
         console.error('Offline booking save error:', error);

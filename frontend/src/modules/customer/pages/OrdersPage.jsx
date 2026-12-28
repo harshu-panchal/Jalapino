@@ -501,6 +501,13 @@ const OrdersPage = () => {
             return;
         }
         setQrSubmitting(true);
+        // Seller's payment request (online booking): only the request gets this QR payment.
+        if (qrPayBooking.requestPayAmount > 0) {
+            const done = await handleRequestPayChoice(qrPayBooking, { mode: 'PHYSICAL', utr: qrUtr.trim() });
+            if (done) { setQrPayBooking(null); setQrUtr(''); }
+            setQrSubmitting(false);
+            return;
+        }
         toast.loading("Submitting QR payment...", { id: 'payment' });
         try {
             await customerApi.updateEventBooking(qrPayBooking._id, { paymentMode: 'PHYSICAL', paymentStatus: 'PENDING', overallStatus: 'CONFIRMED', physicalPaymentRef: qrUtr.trim() });
@@ -584,8 +591,26 @@ const OrdersPage = () => {
         }
     };
 
+    // Seller's payment request: Mix (cash part + online part) and Cash / QR choice.
+    const [requestMixId, setRequestMixId] = useState(null);
+    const [requestMixCash, setRequestMixCash] = useState('');
+    const handleRequestPayChoice = async (booking, { mode, utr }) => {
+        toast.loading(mode === 'COD' ? "Updating payment method..." : "Submitting QR payment...", { id: 'payment' });
+        try {
+            const { data } = await customerApi.updateEventBooking(booking._id, { balanceRequestPay: { mode, ...(utr ? { utr } : {}) } });
+            const updated = data?.result || data?.data;
+            toast.success(data?.message || 'Updated', { id: 'payment' });
+            setEventBookings(prev => prev.map(b => b._id === booking._id ? { ...b, balanceRequest: updated?.balanceRequest || b.balanceRequest } : b));
+            return true;
+        } catch (error) {
+            toast.error(error?.response?.data?.message || "Failed to update payment method.", { id: 'payment' });
+            return false;
+        }
+    };
+
     // requestedAmount: amount the seller asked for (Reservations "Send to Customer"); else the full remaining balance.
-    const handleRemainingPayment = async (booking, requestedAmount) => {
+    // requestMixCash (Mix payment of the request): the cash part that stays for the seller.
+    const handleRemainingPayment = async (booking, requestedAmount, requestMixCashPart) => {
         try {
             toast.loading("Initiating Gateway...", { id: 'payment' });
             
@@ -612,12 +637,14 @@ const OrdersPage = () => {
                             razorpay_order_id: response.razorpay_order_id,
                             razorpay_payment_id: response.razorpay_payment_id,
                             razorpay_signature: response.razorpay_signature,
+                            ...(requestMixCashPart > 0 ? { requestMixCash: requestMixCashPart } : {}),
                         });
                         const updated = data?.result || data?.data;
-                        toast.success("Remaining Payment successful!", { id: 'payment' });
+                        toast.success(requestMixCashPart > 0 ? `₹${Number(requestedAmount).toLocaleString('en-IN')} paid online. Pay ₹${Number(requestMixCashPart).toLocaleString('en-IN')} in cash to the seller.` : "Remaining Payment successful!", { id: 'payment' });
                         setEventBookings(prev => prev.map(b => b._id === booking._id
-                            ? { ...b, ...(requestedAmount > 0 ? { balanceRequest: undefined, paymentMode: 'ONLINE' } : {}), ...(updated ? { paymentStatus: updated.paymentStatus, overallStatus: updated.overallStatus, amountPaid: updated.amountPaid } : { paymentStatus: 'PAID' }) }
+                            ? { ...b, ...(requestedAmount > 0 ? { balanceRequest: requestMixCashPart > 0 ? updated?.balanceRequest : undefined, paymentMode: 'ONLINE' } : {}), ...(updated ? { paymentStatus: updated.paymentStatus, overallStatus: updated.overallStatus, amountPaid: updated.amountPaid } : { paymentStatus: 'PAID' }) }
                             : b));
+                        if (requestMixCashPart > 0) { setRequestMixId(null); setRequestMixCash(''); }
                     } catch (err) {
                         toast.error(err?.response?.data?.message || "Failed to confirm payment.", { id: 'payment' });
                     }
@@ -1443,18 +1470,96 @@ const OrdersPage = () => {
                                     {/* Online booking: amount the seller requested (Reservations) - paid online */}
                                     {booking.bookingSource !== 'OFFLINE' && ['CONFIRMED', 'COMPLETED'].includes(booking.overallStatus) && Number(booking.balanceRequest?.amount) > 0 && getEventRemainingDue(booking) > 0 && (() => {
                                         const requested = Math.min(Number(booking.balanceRequest.amount), getEventRemainingDue(booking));
+                                        const chosen = booking.balanceRequest.mode; // 'COD' / 'PHYSICAL' once the customer chose it
+                                        const cashPart = Math.round((Number(requestMixCash) || 0) * 100) / 100;
+                                        // Pay options the admin kept ON for the seller (same checks as the other payment buttons).
+                                        const onlineOn = sellersAllow(booking, 'acceptsRazorpay');
+                                        const codOn = sellersAllow(booking, 'acceptsCOD');
+                                        const qrOn = canPayByQr(booking);
+                                        const mixOn = canMixPay(booking) && requested > 1;
                                         return (
                                             <div className="w-full mb-1 space-y-1.5">
                                                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
                                                     💰 The seller has requested ₹{requested.toLocaleString('en-IN')} for this booking. Balance ₹{getEventRemainingDue(booking).toLocaleString('en-IN')}.
                                                 </div>
-                                                <button
-                                                    onClick={() => handleRemainingPayment(booking, requested)}
-                                                    className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white py-2.5 rounded-xl text-xs font-bold transition-all shadow-md shadow-amber-200"
-                                                >
-                                                    <CreditCard size={14} />
-                                                    Pay ₹{requested.toLocaleString('en-IN')} Online
-                                                </button>
+                                                {chosen === 'PHYSICAL' ? (
+                                                    <div className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-[11px] font-semibold text-amber-800">
+                                                        ⏳ QR payment of ₹{Number(booking.balanceRequest.cashAmount || requested).toLocaleString('en-IN')} submitted (UTR: {booking.balanceRequest.utr || '-'}). Waiting for the seller to verify it.
+                                                    </div>
+                                                ) : (
+                                                    <>
+                                                        {chosen === 'COD' && (
+                                                            <div className="rounded-lg border border-dashed border-amber-200 bg-white px-3 py-2 text-[11px] font-medium text-amber-800">
+                                                                ℹ️ ₹{Number(booking.balanceRequest.cashAmount || requested).toLocaleString('en-IN')} is to be paid in cash to the seller. The seller will confirm after receiving it.
+                                                            </div>
+                                                        )}
+                                                        {onlineOn && (
+                                                            <button
+                                                                onClick={() => handleRemainingPayment(booking, requested)}
+                                                                className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white py-2.5 rounded-xl text-xs font-bold transition-all shadow-md shadow-amber-200"
+                                                            >
+                                                                <CreditCard size={14} />
+                                                                Pay ₹{requested.toLocaleString('en-IN')} Online
+                                                            </button>
+                                                        )}
+                                                        {codOn && chosen !== 'COD' && (
+                                                            <button
+                                                                onClick={() => handleRequestPayChoice(booking, { mode: 'COD' })}
+                                                                className="w-full flex items-center justify-center gap-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 py-2.5 rounded-xl text-xs font-bold transition-all"
+                                                            >
+                                                                Pay ₹{requested.toLocaleString('en-IN')} in Cash (COD)
+                                                            </button>
+                                                        )}
+                                                        {qrOn && (
+                                                            <button
+                                                                onClick={() => { setQrPayBooking({ ...booking, requestPayAmount: requested }); setQrUtr(''); }}
+                                                                className="w-full flex items-center justify-center gap-2 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 py-2.5 rounded-xl text-xs font-bold transition-all"
+                                                            >
+                                                                Pay ₹{requested.toLocaleString('en-IN')} by QR / UPI
+                                                            </button>
+                                                        )}
+                                                        {mixOn && chosen !== 'COD' && (requestMixId === booking._id ? (
+                                                            <div className="w-full space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-3">
+                                                                <p className="text-xs font-bold text-purple-900">Mix Payment · ₹{requested.toLocaleString('en-IN')}</p>
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="flex-1 text-xs text-slate-600">Cash to seller</span>
+                                                                    <div className="relative w-28">
+                                                                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
+                                                                        <input type="number" min="0" step="0.01" inputMode="decimal" value={requestMixCash} onChange={(e) => setRequestMixCash(e.target.value)} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
+                                                                    </div>
+                                                                </div>
+                                                                <div className="flex items-center justify-between text-xs">
+                                                                    <span className="text-slate-600">Online now</span>
+                                                                    <span className="font-bold text-slate-800">₹{Math.max(0, Math.round((requested - cashPart) * 100) / 100).toLocaleString('en-IN')}</span>
+                                                                </div>
+                                                                <div className="grid grid-cols-2 gap-2">
+                                                                    <button type="button" onClick={() => { setRequestMixId(null); setRequestMixCash(''); }} className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-600">Cancel</button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            if (!(cashPart > 0) || !(requested - cashPart >= 1)) {
+                                                                                toast.error(`Enter a cash amount between ₹1 and ₹${Math.max(0, requested - 1).toLocaleString('en-IN')}.`, { id: 'payment' });
+                                                                                return;
+                                                                            }
+                                                                            handleRemainingPayment(booking, Math.round((requested - cashPart) * 100) / 100, cashPart);
+                                                                        }}
+                                                                        className="rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-2 text-xs font-bold text-white"
+                                                                    >
+                                                                        Pay Online Part
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => { setRequestMixId(booking._id); setRequestMixCash(''); }}
+                                                                className="w-full flex items-center justify-center gap-2 bg-white border border-purple-300 hover:bg-purple-50 text-purple-700 py-2.5 rounded-xl text-xs font-bold transition-all"
+                                                            >
+                                                                Mix Payment (Cash + Online)
+                                                            </button>
+                                                        ))}
+                                                    </>
+                                                )}
                                             </div>
                                         );
                                     })()}
@@ -1842,7 +1947,8 @@ const OrdersPage = () => {
             {qrPayBooking && (() => {
                 const qrSellers = (qrPayBooking.services || []).map(s => s?.seller).filter(Boolean);
                 const qrSeller = qrSellers.find(sel => sel?.paymentQrCode || sel?.paymentUpiId) || qrSellers[0];
-                const qrAmount = Math.round((Number(qrPayBooking.totalAmount) || 0) * getEventAdvancePercentage(qrPayBooking) / 100);
+                // Seller's payment request paid by QR: the requested amount; otherwise the advance (as before).
+                const qrAmount = qrPayBooking.requestPayAmount > 0 ? qrPayBooking.requestPayAmount : Math.round((Number(qrPayBooking.totalAmount) || 0) * getEventAdvancePercentage(qrPayBooking) / 100);
                 return (
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={() => !qrSubmitting && setQrPayBooking(null)}>
                         <div className="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>

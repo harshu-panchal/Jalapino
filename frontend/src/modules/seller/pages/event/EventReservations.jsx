@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { sellerEventApi } from '../../services/sellerEventApi';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -210,6 +210,7 @@ const EventReservations = () => {
     const [filter, setFilter] = useState('all');
     const [filterDate, setFilterDate] = useState(''); // Calendar button: only bookings of this date (YYYY-MM-DD)
     const [calMonth, setCalMonth] = useState(null); // Calendar popup (Event Calendar design): month shown; null = closed
+    const bookingsListRef = useRef(null); // Calendar date click -> scroll down to that date's bookings (web + mobile)
     const [searchParams] = useSearchParams();
 
     // Restore modal state from URL or session storage on initial load
@@ -365,6 +366,25 @@ const EventReservations = () => {
             setBalReqLoading(false);
         }
     };
+    // Payment request paid in Cash / QR by the customer: received -> only that amount is saved; QR not received -> request open again.
+    const handleRequestReceived = async (res, received) => {
+        if (balReqLoading) return;
+        if (!received && !window.confirm('QR payment not received? The customer will be asked to pay again.')) return;
+        setBalReqLoading(true);
+        try {
+            const data = received ? await sellerEventApi.confirmCODPayment(res._id, undefined, undefined, true) : await sellerEventApi.rejectPhysicalPayment(res._id, true);
+            const b = data?.result || {};
+            const patch = { balanceRequest: b.balanceRequest && Number(b.balanceRequest.amount) > 0 ? b.balanceRequest : null, ...(received ? { amountPaid: b.amountPaid, paymentStatus: b.paymentStatus, codAmountCollected: b.codAmountCollected } : {}) };
+            setReservations(prev => prev.map(r => r._id === res._id ? { ...r, ...patch } : r));
+            setSelectedRes(prev => prev?._id === res._id ? { ...prev, ...patch } : prev);
+            if (received) fetchReservations();
+            alert(data?.message || 'Updated');
+        } catch (error) {
+            alert(error?.response?.data?.message || 'Failed to update payment');
+        } finally {
+            setBalReqLoading(false);
+        }
+    };
     // QR verified: amount = advance if the booking has an advance, else the full amount.
     const qrPart = (r) => {
         const total = Number(r?.amount || r?.totalAmount || 0);
@@ -386,7 +406,7 @@ const EventReservations = () => {
             setUpdateLoading(false);
         }
     };
-    // Online booking: "Update Bill" opens the user app Plan My Event View Details page with this booking (same rules as the customer's Orders "Edit").
+    // Online booking: "Update Bill" opens the Plan My Event View Details page with this booking inside the seller panel (same rules as the customer's Orders "Edit").
     const canUpdateOnline = (r) => r?.bookingSource !== 'OFFLINE' && ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED'].includes(r?.overallStatus);
     const handleUpdateOnline = async () => {
         if (updateLoading) return;
@@ -440,7 +460,7 @@ const EventReservations = () => {
                     selectedAddOns: (line.selectedAddOns || []).map(({ name, price, isFixed }) => ({ name, price, ...(isFixed ? { isFixed } : {}) })),
                 }))));
             const eventInfo = r.eventInfo || {};
-            navigate('/plan-my-event', {
+            navigate('/seller/reservations/update-bill', {
                 state: {
                     openSeller: seller,
                     onlineBookingEdit: { _id: r._id, bookingId: r.bookingId, sellerId, amountPaid: Number(r.amountPaid) || 0, dateTimeLocked, bySeller: true },
@@ -636,7 +656,7 @@ const EventReservations = () => {
                 
                 <div className="flex gap-2 bg-white p-1 rounded-xl shadow-sm border border-slate-200 overflow-x-auto w-full sm:w-auto">
                     {/* Calendar: pick a date -> only that date's bookings (with the status tab below) */}
-                    <button type="button" onClick={() => { const d = filterDate ? new Date(`${filterDate}T00:00:00`) : new Date(); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${filterDate ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`} aria-label="Filter by date">
+                    <button type="button" onClick={() => { if (calMonth) { setCalMonth(null); return; } const d = filterDate ? new Date(`${filterDate}T00:00:00`) : new Date(); setCalMonth(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${filterDate ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'}`} aria-label="Filter by date">
                         <HiOutlineCalendarDays className="w-4 h-4 shrink-0" />
                         {filterDate ? formatResDate(filterDate) : 'Calendar'}
                     </button>
@@ -661,7 +681,7 @@ const EventReservations = () => {
                 </div>
             </div>
 
-            {/* Calendar popup (same design as Event Calendar, without Blocked): click a date -> only that date's bookings */}
+            {/* Calendar on this page (same design as Event Calendar, without Blocked): click a date -> that date's bookings below it */}
             {calMonth && (() => {
                 const y = calMonth.getFullYear(), m = calMonth.getMonth();
                 const daysInMonth = new Date(y, m + 1, 0).getDate();
@@ -682,7 +702,7 @@ const EventReservations = () => {
                     days.push(
                         <div
                             key={`day-${d}`}
-                            onClick={() => { setFilterDate(key); setCalMonth(null); }}
+                            onClick={() => { setFilterDate(key); setTimeout(() => bookingsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }}
                             className={`min-h-[5.5rem] sm:min-h-[5rem] p-0.5 sm:p-2 border rounded-lg sm:rounded-xl relative cursor-pointer transition-all ${
                                 isSelected ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300' :
                                 isPast ? 'bg-slate-50 opacity-50' :
@@ -718,8 +738,8 @@ const EventReservations = () => {
                     );
                 }
                 return (
-                    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-900/40 p-3 sm:p-6" onClick={() => setCalMonth(null)}>
-                        <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-2xl border border-slate-200 p-2 sm:p-6 shadow-sm" onClick={(e) => e.stopPropagation()}>
+                    <div className="w-full">
+                        <div className="w-full bg-white rounded-2xl border border-slate-200 p-2 sm:p-6 shadow-sm">
                             <div className="flex justify-between items-center mb-3 sm:mb-6">
                                 <button type="button" onClick={() => setCalMonth(new Date(y, m - 1, 1))} className="p-2 rounded-xl hover:bg-slate-100 transition-colors">
                                     <HiChevronLeft className="w-6 h-6 text-slate-600" />
@@ -755,7 +775,7 @@ const EventReservations = () => {
                 );
             })()}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+            <div ref={bookingsListRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 scroll-mt-24">
                 <AnimatePresence>
                     {filteredReservations.map((res, i) => {
                         const displayStatus = getDisplayStatus(res);
@@ -1332,12 +1352,30 @@ const EventReservations = () => {
                                     {req.mode === 'custom' && req.amount !== '' && !valid && (
                                         <p className="text-[11px] font-semibold text-rose-600">Enter an amount between ₹1 and ₹{balance.toLocaleString('en-IN')}.</p>
                                     )}
-                                    {sent && (
+                                    {sent && !['COD', 'PHYSICAL'].includes(sent.mode) && (
                                         <p className="text-[11px] font-semibold text-amber-800">
-                                            Requested ₹{Number(sent.amount).toLocaleString('en-IN')}{sent.requestedAt ? ` on ${new Date(sent.requestedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}. Waiting for the customer to pay online.
+                                            Requested ₹{Number(sent.amount).toLocaleString('en-IN')}{sent.requestedAt ? ` on ${new Date(sent.requestedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}. Waiting for the customer to pay.
                                         </p>
                                     )}
-                                    <button type="button" onClick={() => handleSendBalanceRequest(selectedRes, amount)} disabled={!valid || balReqLoading} className="w-full rounded-xl bg-amber-600 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                                    {/* Customer chose Cash (COD) / QR for the request (or the cash part of a Mix payment): seller saves only that amount */}
+                                    {sent && ['COD', 'PHYSICAL'].includes(sent.mode) && Number(sent.cashAmount) > 0 && (
+                                        <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                                            <p className="text-[11px] font-semibold text-emerald-800">
+                                                {sent.mode === 'PHYSICAL'
+                                                    ? `Customer paid ₹${Number(sent.cashAmount).toLocaleString('en-IN')} by QR / UPI (UTR: ${sent.utr || '-'}). Please verify it.`
+                                                    : `Customer will pay ₹${Number(sent.cashAmount).toLocaleString('en-IN')} in cash.`}
+                                            </p>
+                                            <div className="flex gap-2">
+                                                <button type="button" onClick={() => handleRequestReceived(selectedRes, true)} disabled={balReqLoading} className="flex-1 rounded-lg bg-emerald-600 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+                                                    ✓ ₹{Number(sent.cashAmount).toLocaleString('en-IN')} {sent.mode === 'PHYSICAL' ? 'QR Payment Received' : 'Cash Received'}
+                                                </button>
+                                                {sent.mode === 'PHYSICAL' && (
+                                                    <button type="button" onClick={() => handleRequestReceived(selectedRes, false)} disabled={balReqLoading} className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">✗ Not Received</button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+                                    <button type="button" onClick={() => handleSendBalanceRequest(selectedRes, amount)} disabled={!valid || balReqLoading || sent?.mode === 'PHYSICAL'} className="w-full rounded-xl bg-amber-600 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                                         {balReqLoading ? 'Sending…' : sent ? 'Send New Request to Customer' : 'Send to Customer'}
                                     </button>
                                 </div>

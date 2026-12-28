@@ -58,6 +58,7 @@ const SellerCustomizations = React.lazy(() => import("../pages/event/SellerCusto
 // Offline Booking: same Plan My Event seller page + checkout as online booking, for walk-in customers.
 const OfflineBooking = React.lazy(() => import("../pages/event/OfflineBooking"));
 const EventCheckoutPage = React.lazy(() => import("../../customer/pages/events/EventCheckoutPage"));
+const PlanMyEventPage = React.lazy(() => import("../../customer/pages/events/PlanMyEventPage"));
 const OfflineQuotationList = React.lazy(() => import("../../customer/pages/events/OfflineQuotationList"));
 
 const navItems = [
@@ -280,6 +281,8 @@ const SellerRoutes = () => {
             <Route path="/event-requests" element={<EventRequests />} />
             <Route path="/packages" element={<EventPackages />} />
             <Route path="/reservations" element={<EventReservations />} />
+            {/* Online booking "Update Bill": same Plan My Event page, opened inside the seller panel */}
+            <Route path="/reservations/update-bill" element={<PlanMyEventPage sellerOnlineEdit />} />
             <Route path="/calendar" element={<EventCalendar />} />
             {canOfflineBooking && (
               <>

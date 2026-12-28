@@ -265,7 +265,8 @@ const EventCheckoutPage = () => {
     // Physical Payment = the seller's own QR / UPI ID (Profile); only when the admin turned 'Physical Payment (Offline)' ON.
     const upiSeller = user?.physicalPaymentOfflineEnabled !== undefined ? user : selectedSeller;
     const upiAllowed = isOfflineBooking && Boolean(upiSeller?.physicalPaymentOfflineEnabled);
-    const cashAllowed = isOfflineBooking && ((user?.acceptsCOD ?? selectedSeller?.acceptsCOD) !== false || (!razorpayAllowed && !upiAllowed));
+    // Offline booking: Cash (COD) is always shown (the admin COD switch is for online booking only).
+    const cashAllowed = isOfflineBooking;
     // Mix = part Cash + part Razorpay, so Cash and Razorpay must both be allowed too.
     const mixAllowed = isOfflineBooking && Boolean(user?.mixPaymentEnabled ?? selectedSeller?.mixPaymentEnabled) && razorpayAllowed && cashAllowed;
     const billMixOn = mixAllowed && billMix.on && !billPaidFull;

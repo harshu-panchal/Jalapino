@@ -430,6 +430,26 @@ export const rejectPhysicalPayment = async (req, res) => {
         const sellerId = req.user.sellerId || req.user.id;
         const booking = await EventBooking.findOne({ _id: req.params.id, "services.seller": sellerId });
         if (!booking) return handleResponse(res, 404, 'Reservation not found');
+        // Online booking: QR payment of the seller's request not found -> the request is open again (customer pays again).
+        if (req.body?.balanceRequest) {
+            if (booking.bookingSource === 'OFFLINE' || booking.balanceRequest?.mode !== 'PHYSICAL') {
+                return handleResponse(res, 400, 'This booking is not waiting for QR payment verification.');
+            }
+            const utr = booking.balanceRequest.utr || '-';
+            booking.balanceRequest = { amount: booking.balanceRequest.amount, requestedAt: booking.balanceRequest.requestedAt };
+            await booking.save();
+            try {
+                const { emitCustomerNotification } = await import('../modules/notifications/notification.service.js');
+                emitCustomerNotification('EVENT_BOOKING_REMAINING_PAYMENT_DUE', {
+                    userId: booking.customer,
+                    bookingId: booking._id,
+                    messageCreatedAt: new Date().toISOString(),
+                    title: 'QR Payment Not Received',
+                    message: `The seller could not find your QR payment (UTR: ${utr}) for booking ${booking.bookingId || ''}. Please pay again in My Orders.`,
+                });
+            } catch (e) { console.error('QR not received notification error:', e); }
+            return handleResponse(res, 200, 'Marked as not received. Customer asked to pay again.', booking);
+        }
         if (booking.paymentMode !== 'PHYSICAL' || (Number(booking.amountPaid) || 0) > 0 || booking.overallStatus !== 'CONFIRMED') {
             return handleResponse(res, 400, 'This booking is not waiting for QR payment verification.');
         }
@@ -471,8 +491,10 @@ export const requestEventBalancePayment = async (req, res) => {
             return handleResponse(res, 400, `Enter an amount between ₹1 and ₹${balance.toLocaleString('en-IN')}.`);
         }
         const Seller = (await import('../models/seller.js')).default;
-        const seller = await Seller.findById(sellerId).select('acceptsRazorpay').lean();
-        if (seller?.acceptsRazorpay === false) return handleResponse(res, 400, 'Online payment is not enabled for your shop.');
+        const seller = await Seller.findById(sellerId).select('acceptsRazorpay acceptsCOD physicalPaymentEnabled').lean();
+        // At least one way to pay it: Online (Razorpay), Cash (COD) or QR (Physical Payment).
+        if (seller?.acceptsRazorpay === false && seller?.acceptsCOD === false && !seller?.physicalPaymentEnabled) return handleResponse(res, 400, 'No payment option is enabled for your shop.');
+        if (booking.balanceRequest?.mode === 'PHYSICAL') return handleResponse(res, 400, 'The customer has submitted a QR payment for the last request. Please verify it first.');
         booking.balanceRequest = { amount, requestedAt: new Date() };
         await booking.save();
         try {
@@ -505,6 +527,32 @@ export const confirmCODPayment = async (req, res) => {
 
         if (booking.overallStatus === 'CANCELLED') {
             return handleResponse(res, 400, 'Booking is cancelled');
+        }
+        // Online booking: the seller's payment request paid in Cash / QR (customer's choice) -> only that amount is saved.
+        if (req.body?.balanceRequest) {
+            const reqd = booking.balanceRequest || {};
+            const due = Math.round(((Number(booking.totalAmount) || 0) - (Number(booking.amountPaid) || 0)) * 100) / 100;
+            const part = Math.round(Math.min(Number(reqd.cashAmount) || 0, due) * 100) / 100;
+            if (booking.bookingSource === 'OFFLINE' || !['COD', 'PHYSICAL'].includes(reqd.mode) || !(part > 0)) {
+                return handleResponse(res, 400, 'This booking is not waiting for a cash / QR payment.');
+            }
+            const viaQr = reqd.mode === 'PHYSICAL';
+            booking.amountPaid = Math.round(((Number(booking.amountPaid) || 0) + part) * 100) / 100;
+            booking.codAmountCollected = Math.round(((Number(booking.codAmountCollected) || 0) + part) * 100) / 100;
+            booking.cashPayments = [...(booking.cashPayments || []), { mode: viaQr ? 'UPI' : 'Cash', amount: part, at: new Date() }];
+            booking.paymentStatus = booking.amountPaid >= (Number(booking.totalAmount) || 0) - 0.5 ? 'PAID' : 'ADVANCE_PAID';
+            booking.balanceRequest = undefined;
+            await booking.save();
+            try {
+                const { emitCustomerNotification } = await import('../modules/notifications/notification.service.js');
+                emitCustomerNotification('EVENT_BOOKING_PAYMENT_CONFIRMED', {
+                    userId: booking.customer,
+                    bookingId: booking._id,
+                    messageCreatedAt: new Date().toISOString(),
+                    message: `${viaQr ? `QR payment (UTR: ${reqd.utr || '-'})` : 'Cash payment'} of ₹${part.toLocaleString('en-IN')} for booking ${booking.bookingId} has been received by the seller.`,
+                });
+            } catch (e) { console.error('Request payment notification error:', e); }
+            return handleResponse(res, 200, `₹${part.toLocaleString('en-IN')} saved as received.`, booking);
         }
         const { isEventBookingCalendarLocked } = await import('../utils/advanceBooking.js');
         const wasLockedBeforeCash = isEventBookingCalendarLocked(booking);

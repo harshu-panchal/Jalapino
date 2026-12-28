@@ -37,9 +37,10 @@ export const sellerEventApi = {
     // Confirm COD payment
     // part = 'advance' -> only the advance received in cash; otherwise the full balance.
     // mode (offline booking only) = 'CASH' | 'PHYSICAL': how the balance was received.
-    confirmCODPayment: async (id, part, mode) => {
+    // balanceRequest = true: the seller's payment request paid in Cash / QR (online booking) -> only that amount.
+    confirmCODPayment: async (id, part, mode, balanceRequest) => {
         try {
-            const response = await axiosInstance.put(`/seller/events/reservations/${id}/confirm-cod`, { ...(part ? { part } : {}), ...(mode ? { mode } : {}) });
+            const response = await axiosInstance.put(`/seller/events/reservations/${id}/confirm-cod`, { ...(part ? { part } : {}), ...(mode ? { mode } : {}), ...(balanceRequest ? { balanceRequest: true } : {}) });
             return response.data;
         } catch (error) {
             console.error('Error confirming COD payment:', error);
@@ -48,8 +49,8 @@ export const sellerEventApi = {
     },
 
     // Physical / QR payment not received by the seller -> customer pays again.
-    rejectPhysicalPayment: async (id) => {
-        const response = await axiosInstance.put(`/seller/events/reservations/${id}/physical-not-received`);
+    rejectPhysicalPayment: async (id, balanceRequest) => {
+        const response = await axiosInstance.put(`/seller/events/reservations/${id}/physical-not-received`, balanceRequest ? { balanceRequest: true } : undefined);
         return response.data;
     },
 

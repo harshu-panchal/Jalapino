@@ -393,20 +393,25 @@ const readSavedPlanMyEventView = () => {
 
 // offlineSeller: seller panel "Offline Booking" opens this same page for its own shop
 // (walk-in customer). Online booking never passes it, so nothing changes there.
-const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
+const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack, sellerOnlineEdit = false } = {}) => {
     const navigate = useNavigate();
     const { user: authUser, isAuthenticated } = useAuth();
     const isOfflineBooking = Boolean(offlineSeller?._id);
+    // Seller panel layout (no customer header / category sidebar): offline booking, or an online booking's "Update Bill" (sellerOnlineEdit).
+    const inSellerPanel = isOfflineBooking || sellerOnlineEdit;
     // Seller panel (offline booking) has no customer LocationProvider: the shop location is used instead.
     const appLocationContext = (() => { try { return useAppLocation(); } catch { return {}; } })();
     const { currentLocation: appLocation, availableModules } = appLocationContext;
     // Offline booking: the seller's own shop location (DB) instead of the customer header location.
+    // Seller panel "Update Bill" (online booking): no customer header location here -> the seller's own shop location too (same as offline).
+    const sellerEditShop = useRouterLocation().state?.openSeller;
+    const panelShop = isOfflineBooking ? offlineSeller : (sellerOnlineEdit && sellerEditShop?._id ? sellerEditShop : null);
     const offlineLocation = React.useMemo(() => {
-        if (!isOfflineBooking) return null;
-        const [lng, lat] = Array.isArray(offlineSeller.location?.coordinates) ? offlineSeller.location.coordinates : [];
-        return { name: offlineSeller.address || '', city: offlineSeller.city || '', latitude: lat, longitude: lng };
-    }, [isOfflineBooking, offlineSeller?.address, offlineSeller?.city, offlineSeller?.location?.coordinates?.[0], offlineSeller?.location?.coordinates?.[1]]);
-    const currentLocation = isOfflineBooking ? offlineLocation : appLocation;
+        if (!panelShop) return null;
+        const [lng, lat] = Array.isArray(panelShop.location?.coordinates) ? panelShop.location.coordinates : [];
+        return { name: panelShop.address || '', city: panelShop.city || '', latitude: lat, longitude: lng };
+    }, [Boolean(panelShop), panelShop?.address, panelShop?.city, panelShop?.location?.coordinates?.[0], panelShop?.location?.coordinates?.[1]]);
+    const currentLocation = inSellerPanel ? offlineLocation : appLocation;
     // Offline booking only: coming back from the offline checkout (back / Edit) -> fill back what this seller had entered.
     // Not after the booking was saved (next booking starts empty), and never another seller's details.
     const [offlineEditState] = useState(() => {
@@ -456,14 +461,18 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
         toast.info(`Plan My Event is not available in ${currentLocation?.city || currentLocation?.name || 'this city'}.`, { id: 'pme-not-in-city' });
         navigate('/', { replace: true });
     }, [availableModules?.loaded, availableModules?.planMyEventEnabled, currentLocation?.city, currentLocation?.name, navigate]);
-    const [savedView] = useState(() => (isOfflineBooking ? offlineEditView : readSavedPlanMyEventView()));
+    const [savedView] = useState(() => (isOfflineBooking ? offlineEditView : sellerOnlineEdit ? null : readSavedPlanMyEventView()));
     // Orders "Edit" (online booking): the seller page opens at once with the booking's values (not the Plan My Event home first).
     const routeStateAtOpen = useRouterLocation().state;
     const [editAtOpen] = useState(() => (!isOfflineBooking && routeStateAtOpen?.onlineBookingEdit?._id && routeStateAtOpen?.openSeller?._id ? routeStateAtOpen : null));
     const editViewAtOpen = editAtOpen?.onlineEditView || null;
+    // Seller panel "Update Bill" page opened without a booking (e.g. typed URL): back to Reservations.
+    useEffect(() => {
+        if (sellerOnlineEdit && !editAtOpen) navigate('/seller/reservations', { replace: true });
+    }, []);
 
     useEffect(() => () => {
-        if (!isOfflineBooking && !window.location.pathname.startsWith('/plan-my-event')) {
+        if (!inSellerPanel && !window.location.pathname.startsWith('/plan-my-event')) {
             sessionStorage.removeItem(PLAN_MY_EVENT_VIEW_KEY);
         }
     }, []);
@@ -925,7 +934,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
     }, [detailsKey, detailsStoreKey, eventInfo, selectedType, filterDate, filterEndDate, filterTime, filterMultipleDates, filterRemarks]);
 
     useEffect(() => {
-        if (isOfflineBooking) return;
+        if (inSellerPanel) return;
         if (!activeCategory && !selectedSellerDetail) {
             sessionStorage.removeItem(PLAN_MY_EVENT_VIEW_KEY);
             return;
@@ -1143,10 +1152,10 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
 
     /* ════════════════════ RENDER ════════════════════ */
     return (
-        <div className={isOfflineBooking ? 'bg-slate-50 flex flex-col font-sans' : 'h-[100dvh] bg-slate-50 flex flex-col font-sans overflow-hidden'}>
+        <div className={inSellerPanel ? 'bg-slate-50 flex flex-col font-sans' : 'h-[100dvh] bg-slate-50 flex flex-col font-sans overflow-hidden'}>
             {/* Mobile only: when a seller is open, hide the top header (like the
                 ticket booking page). Web (lg+) stays exactly as before. */}
-            {!isOfflineBooking && (
+            {!inSellerPanel && (
             <div className={selectedSellerDetail ? 'hidden lg:contents' : 'contents'}>
                 <MainLocationHeader
                     hideSearchBar={false}
@@ -1158,10 +1167,10 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                 />
             </div>
             )}
-            <div className={`flex flex-col flex-1 min-h-0 w-full overflow-hidden transition-[padding] duration-200 ease-out ${selectedSellerDetail ? 'max-lg:[--header-height:0px] max-lg:[--header-shrink-offset:0px]' : ''}`} style={isOfflineBooking ? undefined : { paddingTop: 'calc(var(--header-height, 140px) + 16px - var(--header-shrink-offset, 0px))' }}>
+            <div className={`flex flex-col flex-1 min-h-0 w-full overflow-hidden transition-[padding] duration-200 ease-out ${selectedSellerDetail ? 'max-lg:[--header-height:0px] max-lg:[--header-shrink-offset:0px]' : ''}`} style={inSellerPanel ? undefined : { paddingTop: 'calc(var(--header-height, 140px) + 16px - var(--header-shrink-offset, 0px))' }}>
                 <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden w-full">
                     {/* ══════════════ LEFT SIDEBAR ══════════════ */}
-                    <div className={`w-full lg:w-72 xl:w-80 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 ${isOfflineBooking ? 'hidden' : selectedSellerDetail ? 'hidden lg:flex' : 'flex'} flex-col shrink-0 shadow-sm z-10 lg:max-h-full`}>
+                    <div className={`w-full lg:w-72 xl:w-80 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 ${inSellerPanel ? 'hidden' : selectedSellerDetail ? 'hidden lg:flex' : 'flex'} flex-col shrink-0 shadow-sm z-10 lg:max-h-full`}>
                         {/* Category Search */}
                         {!activeCategory && (
                             <div className="p-3 border-b border-slate-100">
@@ -1234,7 +1243,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
 
                     {/* ══════════════ RIGHT PANEL ══════════════ */}
                     <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-                        <div id="main-scroll-container" className={isOfflineBooking ? 'flex-1 bg-slate-50' : 'flex-1 overflow-y-auto overscroll-contain bg-slate-50'} style={isOfflineBooking ? undefined : { WebkitOverflowScrolling: 'touch' }}>
+                        <div id="main-scroll-container" className={inSellerPanel ? 'flex-1 bg-slate-50' : 'flex-1 overflow-y-auto overscroll-contain bg-slate-50'} style={inSellerPanel ? undefined : { WebkitOverflowScrolling: 'touch' }}>
 
                             {/* ─── BANNER (optional) ─── */}
                             {!isOfflineBooking && banners.length > 0 && !selectedSellerDetail && !activeCategory && (
@@ -1917,7 +1926,7 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack } = {}) => {
                                     <EventSellerDetailPage
                                         key={onlineBookingEdit?._id || 'seller-detail'}
                                         embeddedState={embeddedState}
-                                        onBack={() => setSelectedSellerDetail(null)}
+                                        onBack={() => (sellerOnlineEdit ? navigate(-1) : setSelectedSellerDetail(null))}
                                     />
                                 </div>
                             ) : isOfflineBooking ? (
