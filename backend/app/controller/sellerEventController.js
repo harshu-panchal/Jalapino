@@ -145,7 +145,7 @@ export const getEventReservations = async (req, res) => {
             .populate('customer', 'name email phone')
             .sort({ createdAt: -1 })
             .lean();
-        const { getOfflineUpiPart } = await import('./eventBookingController.js');
+        const { getOfflineUpiPart, getEventPaymentHistory } = await import('./eventBookingController.js');
 
         const reservations = bookings.map(booking => {
             const sellerService = booking.services.find(s => s.seller?.toString() === sellerId?.toString());
@@ -208,6 +208,8 @@ export const getEventReservations = async (req, res) => {
                 codAmountCollected: Number(booking.codAmountCollected) || 0,
                 // Online booking: amount the seller asked the customer to pay now (null = no request).
                 balanceRequest: booking.bookingSource !== 'OFFLINE' && Number(booking.balanceRequest?.amount) > 0 ? booking.balanceRequest : null,
+                // Online booking: each amount received (mode + date & time), same list as the customer's Orders.
+                paymentHistory: booking.bookingSource !== 'OFFLINE' ? getEventPaymentHistory(booking) : [],
                 // Offline booking: the Physical Payment part of codAmountCollected (the rest is cash).
                 ...(booking.bookingSource === 'OFFLINE' ? { offlineUpi: getOfflineUpiPart(booking) } : {}),
                 overallStatus: booking.overallStatus || 'PENDING',
@@ -491,7 +493,9 @@ export const requestEventBalancePayment = async (req, res) => {
             return handleResponse(res, 400, `Enter an amount between ₹1 and ₹${balance.toLocaleString('en-IN')}.`);
         }
         const Seller = (await import('../models/seller.js')).default;
-        const seller = await Seller.findById(sellerId).select('acceptsRazorpay acceptsCOD physicalPaymentEnabled').lean();
+        const seller = await Seller.findById(sellerId).select('acceptsRazorpay acceptsCOD physicalPaymentEnabled balanceRequestEnabled').lean();
+        // Admin (Seller Review / Seller Active): "To be Received Amount" ON for this seller.
+        if (seller?.balanceRequestEnabled !== true) return handleResponse(res, 400, 'Payment request is not enabled for your shop.');
         // At least one way to pay it: Online (Razorpay), Cash (COD) or QR (Physical Payment).
         if (seller?.acceptsRazorpay === false && seller?.acceptsCOD === false && !seller?.physicalPaymentEnabled) return handleResponse(res, 400, 'No payment option is enabled for your shop.');
         if (booking.balanceRequest?.mode === 'PHYSICAL') return handleResponse(res, 400, 'The customer has submitted a QR payment for the last request. Please verify it first.');

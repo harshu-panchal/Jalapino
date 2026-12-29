@@ -13,6 +13,7 @@ import { useAuth } from '@core/context/AuthContext';
 import { getColorName } from '@/shared/utils/colorName';
 import { addProductCoverPages, addBillLogo, addBillSignature, addBillNotes, addPaymentHistory } from '@/shared/utils/eventBillPdf';
 import OfflineQuotationList, { OFFLINE_QUOTATION_REF_KEY, OFFLINE_BOOKING_EDIT_KEY, readQuotationRef, readBookingEdit, toProductsDraft } from './OfflineQuotationList';
+import UdharLedger from './UdharLedger';
 
 const CHECKOUT_STATE_KEY = 'jalapino_plan_event_checkout';
 
@@ -569,6 +570,7 @@ const EventCheckoutPage = () => {
     };
     // Offline Quotation list (DB): search by mobile / quotation no., date range, Download Data, PDF, Print, Edit.
     const [quotationListOpen, setQuotationListOpen] = useState(false);
+    const [udharOpen, setUdharOpen] = useState(false); // Udhar (Credit Ledger) popup
     // This booking's quotation (Edit / generated before) is updated with what is on this page first,
     // so the list, Download PDF and Print show the latest details (same quotation number).
     const quotationSyncRef = useRef(false);
@@ -1926,6 +1928,8 @@ const EventCheckoutPage = () => {
                             {!savedBooking && !(billOnlineDue > 0) && (
                                 <button type="button" onClick={() => handleBill('generate')} className="mt-4 w-full rounded-xl bg-emerald-600 px-3 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform">{billPayNow > 0 ? `${billUpiDue > 0 ? 'Payment' : 'Cash'} Received ₹${fmt2(billPayNow)} - Save Booking` : 'Save Booking'}</button>
                             )}
+                            {/* Udhar (Credit Ledger) of this customer: only after Generate Bill (opens the ledger, changes nothing here) */}
+                            <button type="button" onClick={() => setUdharOpen(true)} className="w-full rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Udhar</button>
                             {savedBooking?.cancelled && (
                                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-700">
                                     Booking {savedBooking.bookingId} cancelled
@@ -1950,6 +1954,7 @@ const EventCheckoutPage = () => {
 
                     {/* Offline Quotation list (seller's saved quotations from the DB) */}
                     {isOfflineBooking && <OfflineQuotationList open={quotationListOpen} onClose={() => setQuotationListOpen(false)} />}
+                    {isOfflineBooking && <UdharLedger open={udharOpen} onClose={() => setUdharOpen(false)} />}
 
                     {/* Cash (COD) / Physical Payment check before the booking is saved */}
                     {payConfirm && needsPayConfirm && createPortal(

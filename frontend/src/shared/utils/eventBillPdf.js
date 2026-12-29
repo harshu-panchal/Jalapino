@@ -209,7 +209,8 @@ export const getOfflineUpiPart = (booking) => {
 
 // Bill PDF of one event booking, always from the DB booking.
 // sellerCopy = seller panel download (offline booking): same labels and rows as the bill on the offline checkout page.
-export const downloadEventBill = async (booking, { user = null, settings = null, sellerCopy = false } = {}) => {
+// print = Udhar "View / Print Bill": same PDF opened to print (download if the browser blocks the new tab).
+export const downloadEventBill = async (booking, { user = null, settings = null, sellerCopy = false, print = false } = {}) => {
     try {
         const { jsPDF } = await import('jspdf');
         const doc = new jsPDF('p', 'mm', 'a4');
@@ -560,6 +561,13 @@ export const downloadEventBill = async (booking, { user = null, settings = null,
         // Seller's offline bill: each product's main cover photo, only when the booking was made with Booking Mode ON (event type chosen).
         if (sellerCopy && booking.offlineBill && booking.eventType && booking.eventType !== 'Offline Booking') {
             await addProductCoverPages(doc, (booking.selectedProducts || []).map(l => ({ key: String(l.productId), name: l.productName, url: booking.productImages?.[String(l.productId)] })));
+        }
+        if (print) {
+            const win = window.open(URL.createObjectURL(doc.output('blob')), '_blank');
+            if (win) {
+                try { win.addEventListener('load', () => { try { win.print(); } catch { /* viewer prints */ } }); } catch { /* viewer prints */ }
+                return;
+            }
         }
         doc.save(`Bill_${booking.bookingId || booking._id}.pdf`);
         toast.success('Bill downloaded');

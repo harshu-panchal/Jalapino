@@ -64,6 +64,7 @@ const PendingSellers = () => {
         bookingMode: 'online',
         udharPaymentEnabled: false,
         mixPaymentEnabled: false,
+        balanceRequestEnabled: false,
         subscriptionPlans: [],
         eventDetailsEnabled: false,
         primaryContactEnabled: true,
@@ -144,7 +145,7 @@ const PendingSellers = () => {
                         planMyEventEnabled: s.planMyEventEnabled ?? false,
                         bookingMode: s.bookingMode || 'online',
                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                        mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
                         subscriptionPlans: s.subscriptionPlans || [],
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         primaryContactEnabled: s.primaryContactEnabled ?? true,
@@ -344,7 +345,7 @@ const PendingSellers = () => {
                         planMyEventEnabled: s.planMyEventEnabled ?? false,
                         bookingMode: s.bookingMode || 'online',
                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                        mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
                         subscriptionPlans: s.subscriptionPlans || [],
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
@@ -706,7 +707,7 @@ const PendingSellers = () => {
                                                     planMyEventEnabled: s.planMyEventEnabled ?? false,
                                                     bookingMode: s.bookingMode || 'online',
                                                     udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                                                    mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                                                    mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
                                                     subscriptionPlans: s.subscriptionPlans || [],
                                                     eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                     sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
@@ -806,7 +807,7 @@ const PendingSellers = () => {
                                                         planMyEventEnabled: s.planMyEventEnabled ?? false,
                                                         bookingMode: s.bookingMode || 'online',
                                                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                                                        mixPaymentEnabled: s.mixPaymentEnabled ?? false,
+                                                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
                                                         subscriptionPlans: s.subscriptionPlans || [],
                                                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
@@ -1983,6 +1984,24 @@ const PendingSellers = () => {
                                                                 } catch (err) {
                                                                     toast.error('Failed to update Mix payment');
                                                                     setPermissions(prev => ({ ...prev, mixPaymentEnabled: !checked }));
+                                                                }
+                                                            }}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="To be Received Amount"
+                                                            description="Online booking only: seller sends an amount to the customer from Reservations (Send to Customer)"
+                                                            checked={permissions.balanceRequestEnabled ?? false}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={async (e) => {
+                                                                const checked = e.target.checked;
+                                                                setPermissions(prev => ({ ...prev, balanceRequestEnabled: checked }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { balanceRequestEnabled: checked });
+                                                                    toast.success('To be Received Amount updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, balanceRequestEnabled: checked } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update To be Received Amount');
+                                                                    setPermissions(prev => ({ ...prev, balanceRequestEnabled: !checked }));
                                                                 }
                                                             }}
                                                         />

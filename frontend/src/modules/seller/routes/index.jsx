@@ -60,6 +60,7 @@ const OfflineBooking = React.lazy(() => import("../pages/event/OfflineBooking"))
 const EventCheckoutPage = React.lazy(() => import("../../customer/pages/events/EventCheckoutPage"));
 const PlanMyEventPage = React.lazy(() => import("../../customer/pages/events/PlanMyEventPage"));
 const OfflineQuotationList = React.lazy(() => import("../../customer/pages/events/OfflineQuotationList"));
+const UdharLedger = React.lazy(() => import("../../customer/pages/events/UdharLedger"));
 
 const navItems = [
   { label: "Dashboard", path: "/seller", icon: HiOutlineSquares2X2, end: true },
@@ -229,6 +230,8 @@ const SellerRoutes = () => {
   const offlineBookingIndex = activeNavItems.findIndex(item => item.label === 'Offline Booking');
   if (offlineBookingIndex !== -1) {
     activeNavItems.splice(offlineBookingIndex + 1, 0, { label: "Offline Quotation", path: "/seller/offline-quotation", icon: HiOutlineClipboardDocumentList });
+    // Udhar (Credit Ledger): right below Offline Quotation.
+    activeNavItems.splice(offlineBookingIndex + 2, 0, { label: "Udhar", path: "/seller/udhar", icon: HiOutlineCreditCard });
   }
 
   return (
@@ -289,6 +292,8 @@ const SellerRoutes = () => {
                 <Route path="/offline-booking" element={<OfflineBooking />} />
                 <Route path="/offline-booking/checkout" element={<EventCheckoutPage />} />
                 <Route path="/offline-quotation" element={<OfflineQuotationList open onClose={() => navigate('/seller', { replace: true })} />} />
+                {/* Close: back to the page it was opened from (Dashboard if opened directly) */}
+                <Route path="/udhar" element={<UdharLedger open onClose={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/seller', { replace: true }))} />} />
               </>
             )}
           </>

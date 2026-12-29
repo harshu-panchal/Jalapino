@@ -90,6 +90,7 @@ export function formatSellerApplication(seller) {
     bookingMode: seller.bookingMode || "online",
     udharPaymentEnabled: Boolean(seller.udharPaymentEnabled),
     mixPaymentEnabled: Boolean(seller.mixPaymentEnabled),
+    balanceRequestEnabled: Boolean(seller.balanceRequestEnabled),
     subscriptionPlans: seller.subscriptionPlans || [],
     eventDetailsEnabled: seller.eventDetailsEnabled ?? false,
     primaryContactEnabled: seller.primaryContactEnabled ?? true,

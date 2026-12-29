@@ -8,6 +8,8 @@ const offlineCustomerSchema = new mongoose.Schema(
     name: { type: String, trim: true, required: true },
     mobile: { type: String, trim: true, required: true },
     address: { type: String, trim: true, default: "" },
+    // Udhar (Credit Ledger): credit limit the seller gives this customer (0 = not set).
+    creditLimit: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true }
 );

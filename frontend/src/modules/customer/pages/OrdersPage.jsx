@@ -1476,7 +1476,8 @@ const OrdersPage = () => {
                                         const onlineOn = sellersAllow(booking, 'acceptsRazorpay');
                                         const codOn = sellersAllow(booking, 'acceptsCOD');
                                         const qrOn = canPayByQr(booking);
-                                        const mixOn = canMixPay(booking) && requested > 1;
+                                        // Mix = only the admin Mix Payment switch of the seller (COD switch not needed); the online part needs Razorpay.
+                                        const mixOn = (booking.services || []).map(s => s?.seller).filter(Boolean).every(sel => sel?.mixPaymentEnabled === true) && (booking.services || []).some(s => s?.seller) && onlineOn && requested > 1;
                                         return (
                                             <div className="w-full mb-1 space-y-1.5">
                                                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">

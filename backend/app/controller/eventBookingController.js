@@ -1279,8 +1279,8 @@ export const processPaymentForBooking = async (req, res) => {
         const mixDue = Math.round(((Number(booking.totalAmount) || 0) - booking.amountPaid) * 100) / 100;
         let keepRequest = null;
         if (mixCash > 0 && Number(booking.balanceRequest?.amount) > 0 && booking.bookingSource !== 'OFFLINE' && mixDue > 0) {
-            const mixSellers = await Seller.find({ _id: { $in: (booking.services || []).map(s => s.seller).filter(Boolean) } }).select('mixPaymentEnabled acceptsCOD').lean();
-            if (mixSellers.length > 0 && mixSellers.every(s => s.mixPaymentEnabled === true && s.acceptsCOD !== false)) {
+            const mixSellers = await Seller.find({ _id: { $in: (booking.services || []).map(s => s.seller).filter(Boolean) } }).select('mixPaymentEnabled').lean();
+            if (mixSellers.length > 0 && mixSellers.every(s => s.mixPaymentEnabled === true)) {
                 const cashAmount = Math.min(mixCash, mixDue);
                 keepRequest = { amount: cashAmount, requestedAt: booking.balanceRequest.requestedAt, mode: 'COD', cashAmount };
             }

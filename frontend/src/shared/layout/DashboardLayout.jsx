@@ -350,7 +350,7 @@ const DashboardLayout = ({ children, navItems, title }) => {
             try {
                 const stats = await sellerEventApi.getDashboardStats();
                 if (cancelled) return;
-                const pending = (stats?.recentRequests || []).filter(r => r.type === 'event' && r.status === 'pending');
+                const pending = (stats?.recentRequests || []).filter(r => r.type === 'event' && r.status === 'pending' && r.bookingSource !== 'OFFLINE'); // online bookings only ring
                 if (eventPollFirstLoadRef.current) {
                     pending.forEach(r => shownEventBookingIdsRef.current.add(String(r._id)));
                     eventPollFirstLoadRef.current = false;

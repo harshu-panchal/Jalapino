@@ -122,6 +122,7 @@ const SellerDetail = () => {
                 bookingMode: data.bookingMode || 'online',
                 udharPaymentEnabled: data.udharPaymentEnabled ?? false,
                 mixPaymentEnabled: data.mixPaymentEnabled ?? false,
+                balanceRequestEnabled: data.balanceRequestEnabled ?? false,
                 subscriptionPlans: data.subscriptionPlans || [],
                 eventDetailsEnabled: data.eventDetailsEnabled ?? false,
                 primaryContactEnabled: data.primaryContactEnabled ?? true,
@@ -311,6 +312,7 @@ const SellerDetail = () => {
                 bookingMode: seller.bookingMode || 'online',
                 udharPaymentEnabled: Boolean(seller.udharPaymentEnabled),
                 mixPaymentEnabled: Boolean(seller.mixPaymentEnabled),
+                balanceRequestEnabled: Boolean(seller.balanceRequestEnabled),
                 subscriptionPlans: seller.subscriptionPlans || [],
                 isShopActive: seller.isShopActive,
                 shopTimingsEnabled: seller.shopTimingsEnabled,
@@ -1442,6 +1444,13 @@ const SellerDetail = () => {
                                                     checked={seller.mixPaymentEnabled ?? false}
                                                     disabled={!isEditMode}
                                                     onChange={handlePermissionChange('mixPaymentEnabled')}
+                                                />
+                                                <PermissionToggle
+                                                    label="To be Received Amount"
+                                                    description="Online booking only: seller sends an amount to the customer from Reservations (Send to Customer)"
+                                                    checked={seller.balanceRequestEnabled ?? false}
+                                                    disabled={!isEditMode}
+                                                    onChange={handlePermissionChange('balanceRequestEnabled')}
                                                 />
                                             </div>
                                         </div>

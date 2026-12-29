@@ -784,3 +784,131 @@ export const saveOfflineQuotation = async (req, res) => {
     return handleResponse(res, 500, error.message);
   }
 };
+
+// Udhar (Credit Ledger) of this seller: read only, made from the seller's own offline bookings in the DB.
+// Only confirmed offline bookings with a payment are counted (Requested / Cancelled are not).
+// GET /seller/udhar-ledger?q=<name or mobile>&from=YYYY-MM-DD&to=YYYY-MM-DD
+// GET /seller/udhar-ledger/:mobile?from&to      -> one customer: bills + payment statement
+// PUT /seller/udhar-ledger/:mobile/limit {creditLimit}
+const udharRound2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const getUdharBookings = async (sellerId, query = {}, mobile = "") => {
+  const EventBooking = (await import("../models/event/EventBooking.js")).default;
+  const filter = {
+    "services.seller": sellerId,
+    bookingSource: "OFFLINE",
+    overallStatus: { $in: ["CONFIRMED", "COMPLETED"] },
+    amountPaid: { $gt: 0 },
+    offlineBill: { $exists: true },
+  };
+  if (mobile) filter["offlineBill.customer.mobile"] = mobile;
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+  if (isDay(query.from) || isDay(query.to)) {
+    filter.createdAt = {};
+    if (isDay(query.from)) filter.createdAt.$gte = new Date(`${query.from}T00:00:00.000+05:30`);
+    if (isDay(query.to)) filter.createdAt.$lte = new Date(`${query.to}T23:59:59.999+05:30`);
+  }
+  return EventBooking.find(filter)
+    .select("bookingId totalAmount amountPaid overallStatus offlineBill razorpayPayments codAmountCollected paymentMode physicalPaymentRef createdAt")
+    .sort({ createdAt: 1 })
+    .lean();
+};
+const getUdharBill = (b) => {
+  const total = udharRound2(b.totalAmount);
+  const paid = udharRound2(Math.min(total, Number(b.amountPaid) || 0));
+  return { _id: b._id, bookingId: b.bookingId, createdAt: b.createdAt, overallStatus: b.overallStatus, total, paid, balance: udharRound2(Math.max(0, total - paid)), excess: udharRound2(b.offlineBill?.excess) };
+};
+
+export const getUdharLedger = async (req, res) => {
+  try {
+    const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
+    const bookings = await getUdharBookings(req.user.id, req.query);
+    const byMobile = new Map();
+    bookings.forEach((b) => {
+      const mobile = String(b.offlineBill?.customer?.mobile || "").replace(/\D/g, "");
+      if (!mobile) return;
+      const bill = getUdharBill(b);
+      const row = byMobile.get(mobile) || { mobile, name: "", address: "", startDate: b.createdAt, outstanding: 0, excess: 0, bills: 0 };
+      // Latest bill's name / address
+      row.name = String(b.offlineBill.customer.name || row.name || "").trim();
+      row.address = String(b.offlineBill.customer.address || row.address || "").trim();
+      row.outstanding = udharRound2(row.outstanding + bill.balance);
+      row.excess = udharRound2(row.excess + bill.excess);
+      row.bills += 1;
+      byMobile.set(mobile, row);
+    });
+    const limits = await OfflineCustomer.find({ seller: req.user.id, mobile: { $in: [...byMobile.keys()] } }).select("mobile creditLimit").lean();
+    const limitBy = new Map(limits.map((c) => [c.mobile, Number(c.creditLimit) || 0]));
+    let customers = [...byMobile.values()].map((row) => {
+      const creditLimit = limitBy.get(row.mobile) || 0;
+      return { ...row, creditLimit, creditBalance: creditLimit > 0 ? udharRound2(creditLimit - row.outstanding) : null };
+    });
+    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 40);
+    if (q) {
+      const digits = q.replace(/\D/g, "");
+      customers = customers.filter((c) => c.name.toLowerCase().includes(q) || (digits && digits === q && c.mobile.includes(digits)));
+    }
+    customers.sort((a, b) => b.outstanding - a.outstanding || new Date(b.startDate) - new Date(a.startDate));
+    return handleResponse(res, 200, "Udhar ledger", {
+      totalOutstanding: udharRound2(customers.reduce((s, c) => s + c.outstanding, 0)),
+      totalExcess: udharRound2(customers.reduce((s, c) => s + c.excess, 0)),
+      customers,
+    });
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const getUdharCustomer = async (req, res) => {
+  try {
+    const mobile = String(req.params.mobile || "").replace(/\D/g, "");
+    if (!/^\d{10}$/.test(mobile)) return handleResponse(res, 400, "A valid 10-digit mobile number is required");
+    const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
+    const { getOfflinePaymentHistory } = await import("./eventBookingController.js");
+    const [bookings, saved] = await Promise.all([
+      getUdharBookings(req.user.id, req.query, mobile),
+      OfflineCustomer.findOne({ seller: req.user.id, mobile }).select("name address creditLimit").lean(),
+    ]);
+    const bills = bookings.map(getUdharBill);
+    const last = bookings[bookings.length - 1]?.offlineBill?.customer || {};
+    const outstanding = udharRound2(bills.reduce((s, b) => s + b.balance, 0));
+    const creditLimit = Number(saved?.creditLimit) || 0;
+    // Payment Statement: every amount received on these bills (mode, date & time), oldest first.
+    const payments = bookings.flatMap((b) => getOfflinePaymentHistory(b).map((p) => ({ ...p, bookingId: b.bookingId })))
+      .sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
+    return handleResponse(res, 200, "Udhar customer", {
+      mobile,
+      name: String(last.name || saved?.name || "").trim(),
+      address: String(last.address || saved?.address || "").trim(),
+      startDate: bookings[0]?.createdAt || null,
+      creditLimit,
+      creditBalance: creditLimit > 0 ? udharRound2(creditLimit - outstanding) : null,
+      outstanding,
+      excess: udharRound2(bills.reduce((s, b) => s + b.excess, 0)),
+      bills,
+      payments,
+    });
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const saveUdharCreditLimit = async (req, res) => {
+  try {
+    const mobile = String(req.params.mobile || "").replace(/\D/g, "");
+    if (!/^\d{10}$/.test(mobile)) return handleResponse(res, 400, "A valid 10-digit mobile number is required");
+    const creditLimit = Number(req.body?.creditLimit);
+    if (!Number.isFinite(creditLimit) || creditLimit < 0) return handleResponse(res, 400, "Please enter a valid credit limit");
+    const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
+    let customer = await OfflineCustomer.findOneAndUpdate({ seller: req.user.id, mobile }, { $set: { creditLimit: udharRound2(creditLimit) } }, { new: true }).select("mobile creditLimit").lean();
+    if (!customer) {
+      // Not saved as an offline customer yet: saved with the name from the latest bill.
+      const [latest] = (await getUdharBookings(req.user.id, {}, mobile)).slice(-1);
+      if (!latest) return handleResponse(res, 404, "Customer not found");
+      const c = latest.offlineBill.customer || {};
+      customer = (await OfflineCustomer.create({ seller: req.user.id, mobile, name: String(c.name || "Customer").trim() || "Customer", address: String(c.address || "").trim(), creditLimit: udharRound2(creditLimit) })).toObject();
+    }
+    return handleResponse(res, 200, "Credit limit saved", { mobile: customer.mobile, creditLimit: customer.creditLimit });
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};

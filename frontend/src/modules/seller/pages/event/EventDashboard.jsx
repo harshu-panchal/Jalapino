@@ -15,10 +15,12 @@ import { generalBookingApi } from '../../../customer/services/generalBookingApi'
 import { toast } from 'sonner';
 import { useAuth } from '@core/context/AuthContext';
 import OfflineQuotationList from '../../../customer/pages/events/OfflineQuotationList';
+import UdharLedger from '../../../customer/pages/events/UdharLedger';
 
 const EventDashboard = () => {
     const navigate = useNavigate();
     const [quotationListOpen, setQuotationListOpen] = useState(false);
+    const [udharOpen, setUdharOpen] = useState(false);
     const { user } = useAuth();
     const [stats, setStats] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -119,6 +121,16 @@ const EventDashboard = () => {
                         Offline Quotation
                     </button>
                     <OfflineQuotationList open={quotationListOpen} onClose={() => setQuotationListOpen(false)} />
+                    {/* Udhar (Credit Ledger): below Offline Quotation */}
+                    <button
+                        type="button"
+                        onClick={() => setUdharOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 shadow-sm active:scale-95 transition-transform"
+                    >
+                        <HiOutlineClipboardDocumentList className="h-4 w-4" />
+                        Udhar
+                    </button>
+                    <UdharLedger open={udharOpen} onClose={() => setUdharOpen(false)} />
                     </div>
                     )}
                 </div>

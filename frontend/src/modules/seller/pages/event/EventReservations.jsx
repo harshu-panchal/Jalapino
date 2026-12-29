@@ -705,9 +705,9 @@ const EventReservations = () => {
                             onClick={() => { setFilterDate(key); setTimeout(() => bookingsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }}
                             className={`min-h-[5.5rem] sm:min-h-[5rem] p-0.5 sm:p-2 border rounded-lg sm:rounded-xl relative cursor-pointer transition-all ${
                                 isSelected ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-300' :
-                                isPast ? 'bg-slate-50 opacity-50' :
-                                dayReservations.length > 0 ? 'bg-green-50 border-green-200 hover:border-green-400' :
-                                'bg-white border-slate-100 hover:border-slate-300'
+                                isPast ? 'bg-slate-50 border-black/40 opacity-50' :
+                                dayReservations.length > 0 ? 'bg-green-50 border-black/40 hover:border-black' :
+                                'bg-white border-black/40 hover:border-black'
                             }`}
                         >
                             <div className="flex flex-col h-full">
@@ -1124,6 +1124,21 @@ const EventReservations = () => {
                                                         <span className={`font-extrabold ${color}`}>₹{Number(value).toLocaleString('en-IN')}/-</span>
                                                     </div>
                                                 ))}
+                                                {/* Online booking: each amount received - payment mode + date & time (DB) */}
+                                                {!offline && Array.isArray(selectedRes.paymentHistory) && selectedRes.paymentHistory.length > 0 && (
+                                                    <div className="mt-1.5 border-t border-slate-100 pt-1.5 space-y-1">
+                                                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Payment History</p>
+                                                        {selectedRes.paymentHistory.map((ph, i) => (
+                                                            <div key={i} className="flex justify-between items-start gap-3">
+                                                                <span className="font-semibold text-slate-600 text-[13px] sm:text-sm">
+                                                                    {i + 1}. {{ Cash: 'Cash', UPI: 'Physical Payment UPI', Online: 'Online (Razorpay)' }[ph.mode] || ph.mode}
+                                                                    <span className="block text-[11px] sm:text-xs font-medium text-slate-500">{ph.at ? new Date(ph.at).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '-'}</span>
+                                                                </span>
+                                                                <span className="shrink-0 font-extrabold text-emerald-700">₹{Number(ph.amount).toLocaleString('en-IN')}/-</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     })()}
@@ -1333,12 +1348,18 @@ const EventReservations = () => {
                             const amount = req.mode === 'balance' ? balance : Math.round((Number(req.amount) || 0) * 100) / 100;
                             const valid = amount >= 1 && amount <= balance;
                             const sent = Number(selectedRes.balanceRequest?.amount) > 0 ? selectedRes.balanceRequest : null;
+                            // Admin (Seller Review / Seller Active) "To be Received Amount" ON for this seller.
+                            // OFF: nothing here, except a Cash / QR payment the customer already chose (so it can still be saved as received).
+                            const enabled = sellerUser?.balanceRequestEnabled === true;
+                            const waitingCashOrQr = Boolean(sent && ['COD', 'PHYSICAL'].includes(sent.mode) && Number(sent.cashAmount) > 0);
+                            if (!enabled && !waitingCashOrQr) return null;
                             return (
                                 <div className="mt-6 sm:mt-8 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3 sm:p-4">
                                     <div className="flex items-center justify-between gap-3 text-xs sm:text-sm">
                                         <span className="font-bold text-slate-800">To be Received Amount</span>
                                         <span className="font-semibold text-slate-500">Balance Due <b className="text-amber-700">₹{balance.toLocaleString('en-IN')}/-</b></span>
                                     </div>
+                                    {enabled && (<>
                                     <div className="flex items-center gap-2">
                                         <div className="relative min-w-0 flex-1">
                                             <span className="absolute left-0 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
@@ -1357,6 +1378,7 @@ const EventReservations = () => {
                                             Requested ₹{Number(sent.amount).toLocaleString('en-IN')}{sent.requestedAt ? ` on ${new Date(sent.requestedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}. Waiting for the customer to pay.
                                         </p>
                                     )}
+                                    </>)}
                                     {/* Customer chose Cash (COD) / QR for the request (or the cash part of a Mix payment): seller saves only that amount */}
                                     {sent && ['COD', 'PHYSICAL'].includes(sent.mode) && Number(sent.cashAmount) > 0 && (
                                         <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
@@ -1375,9 +1397,11 @@ const EventReservations = () => {
                                             </div>
                                         </div>
                                     )}
+                                    {enabled && (
                                     <button type="button" onClick={() => handleSendBalanceRequest(selectedRes, amount)} disabled={!valid || balReqLoading || sent?.mode === 'PHYSICAL'} className="w-full rounded-xl bg-amber-600 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                                         {balReqLoading ? 'Sending…' : sent ? 'Send New Request to Customer' : 'Send to Customer'}
                                     </button>
+                                    )}
                                 </div>
                             );
                         })()}
