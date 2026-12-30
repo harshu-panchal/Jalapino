@@ -1389,7 +1389,23 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack, sellerOnlineEdit
                                         </div>
                                     </div>
                                     <div id="offline-customer-section" className="bg-white rounded-3xl border border-purple-100 shadow-sm p-5">
-                                        <h3 className="text-xs font-black text-purple-700 uppercase tracking-wider mb-3">👤 Customer Details</h3>
+                                        <div className="flex items-center justify-between gap-2 mb-3">
+                                            <h3 className="text-xs font-black text-purple-700 uppercase tracking-wider">👤 Customer Details</h3>
+                                            {/* New: the filled details (Edit / back from the bill) are removed and an empty offline booking opens */}
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    try {
+                                                        [OFFLINE_EDIT_KEY, 'jalapino_offline_event_checkout', 'jalapino_offline_quotation_bill', 'jalapino_offline_quotation_ref', 'jalapino_offline_booking_edit'].forEach(k => sessionStorage.removeItem(k));
+                                                        Object.keys(sessionStorage).filter(k => k.startsWith('jalapino_offline_event_products_') || k.startsWith('jalapino_offline_requested_')).forEach(k => sessionStorage.removeItem(k));
+                                                    } catch { /* storage blocked */ }
+                                                    window.location.reload();
+                                                }}
+                                                className="shrink-0 rounded-lg bg-purple-600 px-4 py-1.5 text-xs font-bold text-white shadow-sm active:scale-95 transition-transform"
+                                            >
+                                                New
+                                            </button>
+                                        </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                             <div className="flex flex-col gap-1">
                                                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Customer Name *</label>
