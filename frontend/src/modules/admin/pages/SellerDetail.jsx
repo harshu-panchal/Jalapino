@@ -1439,7 +1439,7 @@ const SellerDetail = () => {
                                                     onChange={handlePermissionChange('udharPaymentEnabled')}
                                                 />
                                                 <PermissionToggle
-                                                    label="Mix Payment"
+                                                    label="Split Payment"
                                                     description="Part cash + part online: offline booking, and online booking only after completed"
                                                     checked={seller.mixPaymentEnabled ?? false}
                                                     disabled={!isEditMode}

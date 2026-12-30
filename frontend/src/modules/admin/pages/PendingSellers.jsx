@@ -1970,7 +1970,7 @@ const PendingSellers = () => {
                                                             }}
                                                         />
                                                         <PermissionToggle
-                                                            label="Mix Payment"
+                                                            label="Split Payment"
                                                             description="Part cash + part online: offline booking, and online booking only after completed"
                                                             checked={permissions.mixPaymentEnabled ?? false}
                                                             activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
@@ -1979,10 +1979,10 @@ const PendingSellers = () => {
                                                                 setPermissions(prev => ({ ...prev, mixPaymentEnabled: checked }));
                                                                 try {
                                                                     await adminApi.updateSeller(viewingSeller.id, { mixPaymentEnabled: checked });
-                                                                    toast.success('Mix payment updated');
+                                                                    toast.success('Split payment updated');
                                                                     setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, mixPaymentEnabled: checked } : seller));
                                                                 } catch (err) {
-                                                                    toast.error('Failed to update Mix payment');
+                                                                    toast.error('Failed to update Split payment');
                                                                     setPermissions(prev => ({ ...prev, mixPaymentEnabled: !checked }));
                                                                 }
                                                             }}

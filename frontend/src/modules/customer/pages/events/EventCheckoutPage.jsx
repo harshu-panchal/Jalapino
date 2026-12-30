@@ -259,6 +259,8 @@ const EventCheckoutPage = () => {
     // Mix payment (admin ON for this seller, DB): the amount paid now is split into Cash + Online.
     // With Udhar ON, only the 'Received Now' part is split; the rest stays Udhar.
     const [billMix, setBillMix] = useState(() => savedBill?.mix || { on: false, cash: '' });
+    // Split Payment: "Save" next to Cash / Physical Payment UPI shows the amount is saved (box locked; click again to change).
+    const [mixSaved, setMixSaved] = useState({ cash: false, upi: false });
     // Offline payment options from the admin Payment Options (seller profile, DB): Online = Razorpay ON, Cash = COD ON.
     // Offline: admin 'Razorpay (Offline)' toggle (not set yet = same as Razorpay (Online), as before).
     const razorpaySeller = user?.acceptsRazorpay !== undefined || user?.razorpayOfflineEnabled !== undefined ? user : selectedSeller;
@@ -676,8 +678,31 @@ const EventCheckoutPage = () => {
     const handleInvoiceCancel = async () => {
         const reason = cancelReason.trim();
         if (!reason) { toast.error('Please write the cancellation reason'); return; }
-        if (cancelling || !savedBooking?._id) return;
+        // Before the payment (Generate Bill done): the Requested booking is cancelled the same way, then this bill is closed.
+        const requested = !savedBooking ? requestedRef.current : null;
+        if (cancelling || !(savedBooking?._id || requested?._id)) return;
         setCancelling(true);
+        if (requested) {
+            try {
+                await axiosInstance.post(`/seller/offline-bookings/${requested._id}/cancel`, { reason });
+                keepRequested(null);
+                setBillInvoiceNo('');
+                try {
+                    const next = { ...(state || {}), offlineInvoiceNo: undefined };
+                    sessionStorage.setItem('jalapino_offline_event_checkout', JSON.stringify(next));
+                    navigate(pathname, { replace: true, state: next });
+                } catch { /* storage blocked */ }
+                setCancelOpen(false);
+                setCancelReason('');
+                setBillReady(false);
+                toast.success(`Booking ${requested.bookingId} cancelled`);
+            } catch (error) {
+                toast.error(error?.response?.data?.message || error.message || 'Could not cancel the booking');
+            } finally {
+                setCancelling(false);
+            }
+            return;
+        }
         try {
             await axiosInstance.post(`/seller/offline-bookings/${savedBooking._id}/cancel`, { reason });
             const cancelledRef = { ...savedBooking, cancelled: true, cancelReason: reason };
@@ -1593,14 +1618,15 @@ const EventCheckoutPage = () => {
                                 {!savedBooking && !billLocked && !payLink && (
                                     <div className="flex shrink-0 gap-2">
                                         <button type="button" onClick={() => { persistOfflineDraft(); navigate(backPath); }} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 active:scale-95 transition-transform">Edit</button>
-                                        <button type="button" onClick={() => setBillReady(false)} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:scale-95 transition-transform">Cancel</button>
+                                        <button type="button" onClick={() => { setCancelOpen(false); setBillReady(false); }} className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 active:scale-95 transition-transform">Close Bill</button>
+                                        {requestedBooking?._id && <button type="button" onClick={() => setCancelOpen(o => !o)} disabled={cancelling} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:scale-95 transition-transform">Cancel</button>}
                                     </div>
                                 )}
                             </div>
-                            {savedBooking && !savedBooking.cancelled && cancelOpen && (
+                            {(savedBooking ? !savedBooking.cancelled : Boolean(requestedBooking?._id && !billLocked && !payLink)) && cancelOpen && (
                                 <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/60 p-3">
                                     <textarea rows={3} maxLength={500} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Cancellation reason" className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-rose-400" />
-                                    {billReceived > 0 && <p className="text-[11px] text-slate-500">₹{fmt2(billReceived)} received will not be refunded automatically.</p>}
+                                    {savedBooking && billReceived > 0 && <p className="text-[11px] text-slate-500">₹{fmt2(billReceived)} received will not be refunded automatically.</p>}
                                     <button type="button" onClick={handleInvoiceCancel} disabled={cancelling} className="w-full rounded-xl bg-rose-600 py-2.5 text-sm font-bold text-white disabled:opacity-60">{cancelling ? 'Saving…' : 'Save & Cancel Booking'}</button>
                                 </div>
                             )}
@@ -1838,7 +1864,7 @@ const EventCheckoutPage = () => {
                             {mixAllowed && (
                                 <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-sm font-bold text-slate-800">Mix Payment</span>
+                                        <span className="text-sm font-bold text-slate-800">Split Payment</span>
                                         <button type="button" role="switch" aria-checked={billMix.on} onClick={() => setBillMix(prev => ({ ...prev, on: !prev.on }))} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${billMix.on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
                                             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${billMix.on ? 'left-[22px]' : 'left-0.5'}`} />
                                         </button>
@@ -1850,16 +1876,18 @@ const EventCheckoutPage = () => {
                                                 <span className="flex-1 text-sm text-slate-600">Cash</span>
                                                 <div className="relative w-24 sm:w-28">
                                                     <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
-                                                    <input type="number" min="0" step="0.01" inputMode="decimal" value={billMix.cash} onChange={(e) => setBillMix(prev => ({ ...prev, cash: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
+                                                    <input type="number" min="0" step="0.01" inputMode="decimal" readOnly={mixSaved.cash} value={billMix.cash} onChange={(e) => setBillMix(prev => ({ ...prev, cash: e.target.value }))} placeholder="0" className={`w-full rounded-lg border py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400 ${mixSaved.cash ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200 bg-white'}`} />
                                                 </div>
+                                                <button type="button" onClick={() => setMixSaved(prev => ({ ...prev, cash: !prev.cash }))} className={`w-16 shrink-0 rounded-lg px-2 py-2 text-xs font-bold ${mixSaved.cash ? 'bg-emerald-600 text-white' : 'border border-indigo-300 bg-white text-indigo-700'}`}>{mixSaved.cash ? '✓ Saved' : 'Save'}</button>
                                             </div>
                                             {upiAllowed && (
                                             <div className="flex items-center gap-2">
                                                 <span className="flex-1 text-sm text-slate-600">Physical Payment UPI</span>
                                                 <div className="relative w-24 sm:w-28">
                                                     <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400">₹</span>
-                                                    <input type="number" min="0" step="0.01" inputMode="decimal" value={billMix.upi || ''} onChange={(e) => setBillMix(prev => ({ ...prev, upi: e.target.value }))} placeholder="0" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400" />
+                                                    <input type="number" min="0" step="0.01" inputMode="decimal" readOnly={mixSaved.upi} value={billMix.upi || ''} onChange={(e) => setBillMix(prev => ({ ...prev, upi: e.target.value }))} placeholder="0" className={`w-full rounded-lg border py-2 pl-5 pr-2 text-sm outline-none focus:border-purple-400 ${mixSaved.upi ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200 bg-white'}`} />
                                                 </div>
+                                                <button type="button" onClick={() => setMixSaved(prev => ({ ...prev, upi: !prev.upi }))} className={`w-16 shrink-0 rounded-lg px-2 py-2 text-xs font-bold ${mixSaved.upi ? 'bg-emerald-600 text-white' : 'border border-indigo-300 bg-white text-indigo-700'}`}>{mixSaved.upi ? '✓ Saved' : 'Save'}</button>
                                             </div>
                                             )}
                                             <div className="flex items-center justify-between text-sm">

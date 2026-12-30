@@ -2410,9 +2410,19 @@ export const createOfflineEventBooking = async (req, res, linkClaimed = false) =
             if (!paymentLink && expectedSignature !== razorpay_signature) return handleResponse(res, 400, 'Invalid Razorpay signature');
             if (await EventBooking.exists({ 'razorpayPayments.paymentId': razorpay_payment_id })) return handleResponse(res, 409, 'This Razorpay payment is already used for another booking.');
             const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
-            const [rzpOrder, rzpPayment] = await Promise.all([paymentLink ? null : razorpay.orders.fetch(razorpay_order_id), razorpay.payments.fetch(razorpay_payment_id)]);
+            let [rzpOrder, rzpPayment] = await Promise.all([paymentLink ? null : razorpay.orders.fetch(razorpay_order_id), razorpay.payments.fetch(razorpay_payment_id)]);
             if (paymentLink) razorpay_order_id = rzpPayment?.order_id; // the link's seller is already checked
             else if (String(rzpOrder?.notes?.offlineSellerId || '') !== String(sellerId) || rzpPayment?.order_id !== razorpay_order_id) return handleResponse(res, 400, 'This payment does not belong to this seller');
+            // Paid but only "authorized" (not captured yet by Razorpay): captured here, same as the video plan payment.
+            // Only for the exact online amount; any other amount is not captured (Razorpay returns it by itself).
+            if (rzpPayment.status === 'authorized' && Math.abs(offRound2(Number(rzpPayment.amount) / 100) - onlineDue) <= 0.01) {
+                try {
+                    rzpPayment = await razorpay.payments.capture(razorpay_payment_id, rzpPayment.amount, rzpPayment.currency || 'INR');
+                } catch {
+                    // Captured meanwhile by Razorpay (auto-capture): read it again.
+                    rzpPayment = await razorpay.payments.fetch(razorpay_payment_id);
+                }
+            }
             if (rzpPayment.status !== 'captured') return handleResponse(res, 400, 'Razorpay payment is not completed yet');
             const paid = offRound2(Number(rzpPayment.amount) / 100);
             if (Math.abs(paid - onlineDue) > 0.01) return handleResponse(res, 400, `Razorpay paid ₹${paid} but the online amount is ₹${onlineDue}`);

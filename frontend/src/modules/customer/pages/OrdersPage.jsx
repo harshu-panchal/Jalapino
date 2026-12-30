@@ -684,7 +684,7 @@ const OrdersPage = () => {
                 amount: rzpRes.data.result.amount,
                 currency: "INR",
                 name: "Jalpaino Events",
-                description: `Mix Payment (online part) for Booking ${booking.bookingId}`,
+                description: `Split Payment (online part) for Booking ${booking.bookingId}`,
                 order_id: rzpRes.data.result.id,
                 handler: async function (response) {
                     try {
@@ -1521,7 +1521,7 @@ const OrdersPage = () => {
                                                         )}
                                                         {mixOn && chosen !== 'COD' && (requestMixId === booking._id ? (
                                                             <div className="w-full space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-3">
-                                                                <p className="text-xs font-bold text-purple-900">Mix Payment · ₹{requested.toLocaleString('en-IN')}</p>
+                                                                <p className="text-xs font-bold text-purple-900">Split Payment · ₹{requested.toLocaleString('en-IN')}</p>
                                                                 <div className="flex items-center gap-2">
                                                                     <span className="flex-1 text-xs text-slate-600">Cash to seller</span>
                                                                     <div className="relative w-28">
@@ -1556,7 +1556,7 @@ const OrdersPage = () => {
                                                                 onClick={() => { setRequestMixId(booking._id); setRequestMixCash(''); }}
                                                                 className="w-full flex items-center justify-center gap-2 bg-white border border-purple-300 hover:bg-purple-50 text-purple-700 py-2.5 rounded-xl text-xs font-bold transition-all"
                                                             >
-                                                                Mix Payment (Cash + Online)
+                                                                Split Payment (Cash + Online)
                                                             </button>
                                                         ))}
                                                     </>
@@ -1596,7 +1596,7 @@ const OrdersPage = () => {
                                             || (String(booking.paymentMode || '').toUpperCase() === 'COD' && !(Number(booking.amountPaid) > 0))) && (
                                         mixPayBookingId === booking._id ? (
                                             <div className="w-full space-y-2 rounded-xl border border-purple-200 bg-purple-50/60 p-3 mb-1">
-                                                <p className="text-xs font-bold text-purple-900">Mix Payment · Balance ₹{getEventRemainingDue(booking).toLocaleString('en-IN')}</p>
+                                                <p className="text-xs font-bold text-purple-900">Split Payment · Balance ₹{getEventRemainingDue(booking).toLocaleString('en-IN')}</p>
                                                 <div className="flex items-center gap-2">
                                                     <span className="flex-1 text-xs text-slate-600">Cash to seller</span>
                                                     <div className="relative w-28">
@@ -1619,7 +1619,7 @@ const OrdersPage = () => {
                                                 onClick={() => { setMixPayBookingId(booking._id); setMixCash(''); }}
                                                 className="w-full flex items-center justify-center gap-2 bg-white border border-purple-300 hover:bg-purple-50 text-purple-700 py-2.5 rounded-xl text-xs font-bold transition-all mb-1"
                                             >
-                                                Mix Payment (Cash + Online)
+                                                Split Payment (Cash + Online)
                                             </button>
                                         )
                                     )}
