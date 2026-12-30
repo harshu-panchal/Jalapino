@@ -123,6 +123,7 @@ const SellerDetail = () => {
                 udharPaymentEnabled: data.udharPaymentEnabled ?? false,
                 mixPaymentEnabled: data.mixPaymentEnabled ?? false,
                 balanceRequestEnabled: data.balanceRequestEnabled ?? false,
+                creditLedgerEnabled: data.creditLedgerEnabled ?? false,
                 subscriptionPlans: data.subscriptionPlans || [],
                 eventDetailsEnabled: data.eventDetailsEnabled ?? false,
                 primaryContactEnabled: data.primaryContactEnabled ?? true,
@@ -313,6 +314,7 @@ const SellerDetail = () => {
                 udharPaymentEnabled: Boolean(seller.udharPaymentEnabled),
                 mixPaymentEnabled: Boolean(seller.mixPaymentEnabled),
                 balanceRequestEnabled: Boolean(seller.balanceRequestEnabled),
+                creditLedgerEnabled: Boolean(seller.creditLedgerEnabled),
                 subscriptionPlans: seller.subscriptionPlans || [],
                 isShopActive: seller.isShopActive,
                 shopTimingsEnabled: seller.shopTimingsEnabled,
@@ -1451,6 +1453,13 @@ const SellerDetail = () => {
                                                     checked={seller.balanceRequestEnabled ?? false}
                                                     disabled={!isEditMode}
                                                     onChange={handlePermissionChange('balanceRequestEnabled')}
+                                                />
+                                                <PermissionToggle
+                                                    label="Credit Ledger"
+                                                    description="Offline booking only: Credit Ledger (Udhar khata) for this seller"
+                                                    checked={seller.creditLedgerEnabled ?? false}
+                                                    disabled={!isEditMode}
+                                                    onChange={handlePermissionChange('creditLedgerEnabled')}
                                                 />
                                             </div>
                                         </div>

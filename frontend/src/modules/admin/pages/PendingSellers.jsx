@@ -65,6 +65,7 @@ const PendingSellers = () => {
         udharPaymentEnabled: false,
         mixPaymentEnabled: false,
         balanceRequestEnabled: false,
+        creditLedgerEnabled: false,
         subscriptionPlans: [],
         eventDetailsEnabled: false,
         primaryContactEnabled: true,
@@ -145,7 +146,7 @@ const PendingSellers = () => {
                         planMyEventEnabled: s.planMyEventEnabled ?? false,
                         bookingMode: s.bookingMode || 'online',
                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
+                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false, creditLedgerEnabled: s.creditLedgerEnabled ?? false,
                         subscriptionPlans: s.subscriptionPlans || [],
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         primaryContactEnabled: s.primaryContactEnabled ?? true,
@@ -345,7 +346,7 @@ const PendingSellers = () => {
                         planMyEventEnabled: s.planMyEventEnabled ?? false,
                         bookingMode: s.bookingMode || 'online',
                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
+                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false, creditLedgerEnabled: s.creditLedgerEnabled ?? false,
                         subscriptionPlans: s.subscriptionPlans || [],
                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
@@ -707,7 +708,7 @@ const PendingSellers = () => {
                                                     planMyEventEnabled: s.planMyEventEnabled ?? false,
                                                     bookingMode: s.bookingMode || 'online',
                                                     udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                                                    mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
+                                                    mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false, creditLedgerEnabled: s.creditLedgerEnabled ?? false,
                                                     subscriptionPlans: s.subscriptionPlans || [],
                                                     eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                     sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
@@ -807,7 +808,7 @@ const PendingSellers = () => {
                                                         planMyEventEnabled: s.planMyEventEnabled ?? false,
                                                         bookingMode: s.bookingMode || 'online',
                                                         udharPaymentEnabled: s.udharPaymentEnabled ?? false,
-                                                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false,
+                                                        mixPaymentEnabled: s.mixPaymentEnabled ?? false, balanceRequestEnabled: s.balanceRequestEnabled ?? false, creditLedgerEnabled: s.creditLedgerEnabled ?? false,
                                                         subscriptionPlans: s.subscriptionPlans || [],
                                                         eventDetailsEnabled: s.eventDetailsEnabled ?? false,
                                                         sellerDescriptionEnabled: s.sellerDescriptionEnabled ?? false,
@@ -2002,6 +2003,24 @@ const PendingSellers = () => {
                                                                 } catch (err) {
                                                                     toast.error('Failed to update To be Received Amount');
                                                                     setPermissions(prev => ({ ...prev, balanceRequestEnabled: !checked }));
+                                                                }
+                                                            }}
+                                                        />
+                                                        <PermissionToggle
+                                                            label="Credit Ledger"
+                                                            description="Offline booking only: Credit Ledger (Udhar khata) for this seller"
+                                                            checked={permissions.creditLedgerEnabled ?? false}
+                                                            activeColor="bg-emerald-600" hoverColor="group-hover:text-emerald-700"
+                                                            onChange={async (e) => {
+                                                                const checked = e.target.checked;
+                                                                setPermissions(prev => ({ ...prev, creditLedgerEnabled: checked }));
+                                                                try {
+                                                                    await adminApi.updateSeller(viewingSeller.id, { creditLedgerEnabled: checked });
+                                                                    toast.success('Credit Ledger updated');
+                                                                    setPendingSellers(prev => prev.map(seller => seller.id === viewingSeller.id ? { ...seller, creditLedgerEnabled: checked } : seller));
+                                                                } catch (err) {
+                                                                    toast.error('Failed to update Credit Ledger');
+                                                                    setPermissions(prev => ({ ...prev, creditLedgerEnabled: !checked }));
                                                                 }
                                                             }}
                                                         />

@@ -793,6 +793,9 @@ const EventReservations = () => {
                                 className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm cursor-pointer hover:shadow-md transition-shadow hover:border-red-200 group flex flex-col justify-between"
                             >
                                 <div>
+                                    <div className="flex justify-center mb-2">
+                                        <span className={`text-xs px-4 py-1 rounded-lg font-black uppercase tracking-wider text-white shadow-sm ${res.bookingSource === 'OFFLINE' ? 'bg-green-800' : ''}`} style={res.bookingSource === 'OFFLINE' ? undefined : { background: 'linear-gradient(135deg, #0D0929 0%, #4A1070 50%, #C2185B 100%)' }}>{res.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span>
+                                    </div>
                                     {/* Top Row: Date/Time & Status */}
                                     <div className="flex justify-between items-start mb-3 gap-2">
                                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -802,7 +805,6 @@ const EventReservations = () => {
                                             <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                                 #{res.bookingId || String(res._id).slice(-8)}
                                             </span>
-                                            <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${res.bookingSource === 'OFFLINE' ? 'bg-orange-100 text-orange-700' : 'bg-teal-100 text-teal-700'}`}>{res.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span>
                                         </div>
                                         <span className="text-xs text-slate-500 font-semibold whitespace-nowrap">
                                             {formatCreatedDateTime(res.createdAt) || new Date(res.createdAt).toLocaleDateString()}
@@ -991,12 +993,14 @@ const EventReservations = () => {
             >
                 {selectedRes && (
                     <div data-lenis-prevent tabIndex={-1} ref={(el) => { if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true }); }} className="p-4 sm:p-6 overflow-y-auto overscroll-contain max-h-[85vh] outline-none">
+                        <div className="flex justify-center mb-2">
+                            <span className={`text-xs px-4 py-1 rounded-lg font-black uppercase tracking-wider text-white shadow-sm ${selectedRes.bookingSource === 'OFFLINE' ? 'bg-green-800' : ''}`} style={selectedRes.bookingSource === 'OFFLINE' ? undefined : { background: 'linear-gradient(135deg, #0D0929 0%, #4A1070 50%, #C2185B 100%)' }}>{selectedRes.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span>
+                        </div>
                         <div className="flex justify-between items-start mb-4 sm:mb-6 gap-2">
                             <div className="min-w-0 flex-1">
                                 <span className="text-[11px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-100 mb-1 inline-block">
                                     Order ID: #{selectedRes.bookingId || selectedRes._id}
                                 </span>
-                                <span className="ml-1.5 inline-block align-top"><span className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wide ${selectedRes.bookingSource === 'OFFLINE' ? 'bg-orange-100 text-orange-700' : 'bg-teal-100 text-teal-700'}`}>{selectedRes.bookingSource === 'OFFLINE' ? 'Offline' : 'Online'}</span></span>
                                 <h2 className="text-xl sm:text-2xl font-black text-slate-800 break-words">{selectedRes.customerInfo?.name}</h2>
                                 <p className="text-xs sm:text-sm text-slate-500 font-medium break-all">{selectedRes.customerInfo?.phone} • {selectedRes.customerInfo?.email}</p>
                             </div>
@@ -1055,7 +1059,7 @@ const EventReservations = () => {
                                 </div>
                                 <div>
                                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                                        {getSecondAmount(selectedRes).label}
+                                        {getSecondAmount(selectedRes).label.replace(' · Cash', '')}
                                     </p>
                                     <p className={`font-extrabold text-xs sm:text-sm ${getSecondAmount(selectedRes).isCod ? 'text-amber-700' : 'text-purple-700'}`}>
                                         ₹{getSecondAmount(selectedRes).value.toLocaleString('en-IN')}/-

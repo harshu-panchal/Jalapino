@@ -230,8 +230,8 @@ const SellerRoutes = () => {
   const offlineBookingIndex = activeNavItems.findIndex(item => item.label === 'Offline Booking');
   if (offlineBookingIndex !== -1) {
     activeNavItems.splice(offlineBookingIndex + 1, 0, { label: "Offline Quotation", path: "/seller/offline-quotation", icon: HiOutlineClipboardDocumentList });
-    // Udhar (Credit Ledger): right below Offline Quotation.
-    activeNavItems.splice(offlineBookingIndex + 2, 0, { label: "Udhar", path: "/seller/udhar", icon: HiOutlineCreditCard });
+    // Udhar (Credit Ledger): right below Offline Quotation - only when the admin turned it ON for this seller.
+    if (user?.creditLedgerEnabled === true) activeNavItems.splice(offlineBookingIndex + 2, 0, { label: "Credit Ledger", path: "/seller/udhar", icon: HiOutlineCreditCard });
   }
 
   return (
@@ -293,7 +293,7 @@ const SellerRoutes = () => {
                 <Route path="/offline-booking/checkout" element={<EventCheckoutPage />} />
                 <Route path="/offline-quotation" element={<OfflineQuotationList open onClose={() => navigate('/seller', { replace: true })} />} />
                 {/* Close: back to the page it was opened from (Dashboard if opened directly) */}
-                <Route path="/udhar" element={<UdharLedger open onClose={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/seller', { replace: true }))} />} />
+                {user?.creditLedgerEnabled === true && <Route path="/udhar" element={<UdharLedger open onClose={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/seller', { replace: true }))} />} />}
               </>
             )}
           </>

@@ -91,7 +91,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
     const [period, setPeriod] = useState('');
     const [range, setRange] = useState({ from: '', to: '' });
     const [q, setQ] = useState('');
-    const [ledger, setLedger] = useState({ totalOutstanding: 0, totalExcess: 0, customers: [] });
+    const [ledger, setLedger] = useState({ totalSales: 0, totalReceived: 0, totalOutstanding: 0, totalExcess: 0, customers: [] });
     const [loading, setLoading] = useState(false);
     const [mobile, setMobile] = useState(openMobile); // Manage: this customer's full account
     const [account, setAccount] = useState(null);
@@ -113,7 +113,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
             setLoading(true);
             try {
                 const res = await axiosInstance.get('/seller/udhar-ledger', { params: { q: q.trim() || undefined, ...periodDates(period, range) } });
-                setLedger(res?.data?.result || { totalOutstanding: 0, totalExcess: 0, customers: [] });
+                setLedger(res?.data?.result || { totalSales: 0, totalReceived: 0, totalOutstanding: 0, totalExcess: 0, customers: [] });
             } catch (error) {
                 toast.error(error?.response?.data?.message || 'Could not load Udhar');
             } finally {
@@ -213,15 +213,16 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
     const periodLabel = period === 'range' ? `${range.from || '...'} to ${range.to || '...'}` : (PERIODS.find(([v]) => v === period)?.[1] || 'All');
     const listFile = () => ({
         name: 'Udhar_Credit_Ledger',
-        lines: [`Period: ${periodLabel}`, `Total Outstanding Amount: Rs. ${fmt2(ledger.totalOutstanding)}`],
+        lines: [`Period: ${periodLabel}`, `Total Credit Sales: Rs. ${fmt2(ledger.totalSales)} | Total Payment Received: Rs. ${fmt2(ledger.totalReceived)} | Total Outstanding Amount: Rs. ${fmt2(ledger.totalOutstanding)}`],
         head: ['Sr No.', 'Start Date', 'Customer Name', 'Mobile No.', 'Address', 'Outstanding Amount', 'Excess Payment', 'Credit Balance'],
         body: ledger.customers.map((c, i) => [i + 1, dayText(c.startDate), c.name, c.mobile, c.address, fmt2(c.outstanding), fmt2(c.excess), c.creditBalance === null ? '-' : fmt2(c.creditBalance)]),
-        text: `Udhar (Credit Ledger) - ${periodLabel}\nTotal Outstanding: Rs. ${fmt2(ledger.totalOutstanding)}\n\n${ledger.customers.map((c, i) => `${i + 1}. ${c.name} (${c.mobile}) - Outstanding Rs. ${fmt2(c.outstanding)}`).join('\n')}`,
+        text: `Udhar (Credit Ledger) - ${periodLabel}\nTotal Credit Sales: Rs. ${fmt2(ledger.totalSales)}\nTotal Payment Received: Rs. ${fmt2(ledger.totalReceived)}\nTotal Outstanding: Rs. ${fmt2(ledger.totalOutstanding)}\n\n${ledger.customers.map((c, i) => `${i + 1}. ${c.name} (${c.mobile}) - Outstanding Rs. ${fmt2(c.outstanding)}`).join('\n')}`,
     });
     const accountFile = () => ({
         name: `Udhar_${account.name || account.mobile}`.replace(/[^\w-]+/g, '_'),
         lines: [`Customer: ${account.name} | Mobile: ${account.mobile}${account.address ? ` | ${account.address}` : ''}`, `Period: ${periodLabel}`,
-            `Credit Limit: ${account.creditLimit > 0 ? `Rs. ${fmt2(account.creditLimit)}` : '-'} | Credit Balance: ${account.creditBalance === null ? '-' : `Rs. ${fmt2(account.creditBalance)}`} | Total Outstanding: Rs. ${fmt2(account.outstanding)} | Excess Payment: Rs. ${fmt2(account.excess)}`],
+            `Credit Limit: ${account.creditLimit > 0 ? `Rs. ${fmt2(account.creditLimit)}` : '-'} | Credit Balance: ${account.creditBalance === null ? '-' : `Rs. ${fmt2(account.creditBalance)}`}`,
+            `Total Credit Sales: Rs. ${fmt2(account.totalSales)} | Total Payment Received: Rs. ${fmt2(account.totalReceived)} | Total Outstanding: Rs. ${fmt2(account.outstanding)} | Excess Payment: Rs. ${fmt2(account.excess)}`],
         head: ['Sr No.', 'Bill No.', 'Bill Date', 'Total Amount', 'Paid Amount', 'Balance Due', 'Status'],
         body: account.bills.map((b, i) => [i + 1, b.bookingId, dayText(b.createdAt), fmt2(b.total), fmt2(b.paid), fmt2(b.balance), b.balance > 0 ? 'DUE' : 'FULL PAID']),
         statement: account.payments.map((p, i) => [i + 1, dateTimeText(p.at), p.bookingId, modeText(p.mode), fmt2(p.amount)]),
@@ -244,7 +245,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
             }
             const blob = await pdfBlob('Credit Ledger (Udhar)', f.lines, [
                 { title: '', head: f.head, body: f.body },
-                ...(a ? [{ title: `Account: ${a.lines[0]}`, head: ['Credit Limit', 'Credit Balance', 'Total Outstanding', 'Excess Payment'], body: [[account.creditLimit > 0 ? fmt2(account.creditLimit) : '-', account.creditBalance === null ? '-' : fmt2(account.creditBalance), fmt2(account.outstanding), fmt2(account.excess)]] },
+                ...(a ? [{ title: `Account: ${a.lines[0]}`, head: ['Credit Limit', 'Credit Balance', 'Total Credit Sales', 'Total Payment Received', 'Total Outstanding', 'Excess Payment'], body: [[account.creditLimit > 0 ? fmt2(account.creditLimit) : '-', account.creditBalance === null ? '-' : fmt2(account.creditBalance), fmt2(account.totalSales), fmt2(account.totalReceived), fmt2(account.outstanding), fmt2(account.excess)]] },
                     { title: 'Bills', head: a.head, body: a.body },
                     ...(a.statement.length ? [{ title: 'Payment Statement', head: statementHead, body: a.statement }] : [])] : []),
             ]);
@@ -304,15 +305,22 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
 
                 <div className="flex-1 space-y-4 overflow-auto overscroll-contain p-3 sm:p-4">
                         <>
-                            {/* Sheet header: For All Customer's | Total Outstanding Amount | Filter (drop down), then Search */}
+                            {/* Sheet header: Total Credit Sales | Total Payment Received | Total Outstanding Amount | Filter (drop down), then Search */}
                             <div className="overflow-hidden rounded-xl border border-slate-300">
-                                <div className="grid divide-y divide-slate-300 md:grid-cols-[1fr_1.4fr_1.6fr] md:divide-x md:divide-y-0">
-                                    <div className="flex items-center justify-center p-3 text-center text-sm font-bold text-slate-800">For All Customer's</div>
-                                    <div className="bg-amber-50 p-3 text-center">
+                                <div className="grid grid-cols-2 gap-px bg-slate-300 md:grid-cols-[1fr_1fr_1.2fr_1.6fr]">
+                                    <div className="bg-sky-200 p-3 text-center">
+                                        <p className="text-xs font-bold text-slate-700">Total Credit Sales <span className="block text-sm">कुल उधार बिक्री</span></p>
+                                        <p className="mt-1 text-lg font-black text-slate-800 sm:text-xl">₹{fmt2(ledger.totalSales)}</p>
+                                    </div>
+                                    <div className="bg-orange-200 p-3 text-center">
+                                        <p className="text-xs font-bold text-slate-700">Total Payment Received <span className="block text-sm">कुल प्राप्त राशि</span></p>
+                                        <p className="mt-1 text-lg font-black text-emerald-700 sm:text-xl">₹{fmt2(ledger.totalReceived)}</p>
+                                    </div>
+                                    <div className="col-span-2 bg-amber-50 p-3 text-center md:col-span-1">
                                         <p className="text-xs font-bold text-slate-700">Total Outstanding Amount <span className="block text-sm">कुल बकाया</span></p>
                                         <p className="mt-1 text-2xl font-black text-amber-700">₹{fmt2(ledger.totalOutstanding)}</p>
                                     </div>
-                                    <div className="p-3">{filters}</div>
+                                    <div className="col-span-2 bg-white p-3 md:col-span-1">{filters}</div>
                                 </div>
                                 <label className="block border-t border-slate-300 p-3 text-center text-xs font-bold text-slate-700">Search Button / By Name Or Mob No.
                                     <input type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name / Mobile No." className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-left text-sm font-normal text-slate-800 outline-none focus:border-purple-400" />
@@ -383,7 +391,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
                                 <button type="button" onClick={() => setMobile('')} className="shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-600">Close</button>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                            <div className="grid grid-cols-2 gap-2 md:w-1/2">
                                 <div className={box}>
                                     <p className={label}>Credit Limit <span className="block">उधार सीमा</span></p>
                                     <div className="mt-1 flex items-center gap-1">
@@ -394,6 +402,16 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
                                 <div className={box}>
                                     <p className={label}>Credit Balance <span className="block">उधार शेष राशि</span></p>
                                     <p className={`mt-1 text-lg font-black ${account.creditBalance !== null && account.creditBalance < 0 ? 'text-rose-600' : 'text-slate-800'}`}>{account.creditBalance === null ? '-' : `₹${fmt2(account.creditBalance)}`}</p>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                                <div className="rounded-xl border border-slate-200 bg-sky-200 p-3 text-center">
+                                    <p className="text-[11px] font-bold leading-tight text-slate-700">Total Credit Sales <span className="block">कुल उधार बिक्री</span></p>
+                                    <p className="mt-1 text-lg font-black text-slate-800">₹{fmt2(account.totalSales)}</p>
+                                </div>
+                                <div className="rounded-xl border border-slate-200 bg-orange-200 p-3 text-center">
+                                    <p className="text-[11px] font-bold leading-tight text-slate-700">Total Payment Received <span className="block">कुल प्राप्त राशि</span></p>
+                                    <p className="mt-1 text-lg font-black text-emerald-700">₹{fmt2(account.totalReceived)}</p>
                                 </div>
                                 <div className={box}>
                                     <p className={label}>Total Outstanding Amount <span className="block">कुल बकाया</span></p>

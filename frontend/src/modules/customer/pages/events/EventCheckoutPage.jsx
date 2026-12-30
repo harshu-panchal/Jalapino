@@ -1956,8 +1956,22 @@ const EventCheckoutPage = () => {
                             {!savedBooking && !(billOnlineDue > 0) && (
                                 <button type="button" onClick={() => handleBill('generate')} className="mt-4 w-full rounded-xl bg-emerald-600 px-3 py-3 text-sm font-bold text-white shadow-md active:scale-95 transition-transform">{billPayNow > 0 ? `${billUpiDue > 0 ? 'Payment' : 'Cash'} Received ₹${fmt2(billPayNow)} - Save Booking` : 'Save Booking'}</button>
                             )}
-                            {/* Udhar (Credit Ledger) of this customer: only after Generate Bill (opens the ledger, changes nothing here) */}
-                            <button type="button" onClick={() => setUdharOpen(true)} className="w-full rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Udhar</button>
+                            {/* Credit Ledger (Udhar): this bill is put in the Udhar (DB), then the ledger opens. Bills without it are not in it.
+                                Only when the admin turned Credit Ledger ON for this seller. */}
+                            {user?.creditLedgerEnabled === true && <button type="button" onClick={async () => {
+                                const billId = savedBooking?._id || requestedRef.current?._id || bookingEdit?._id;
+                                if (billId) {
+                                    try {
+                                        const res = await axiosInstance.post(`/seller/udhar-ledger/bills/${billId}`);
+                                        const r = res?.data?.result;
+                                        if (r?.shown) toast.success(`Bill ${r.bookingId || ''} added to Credit Ledger`);
+                                        else toast.error(`Bill ${r?.bookingId || ''} is cancelled, so it is not shown in Credit Ledger`);
+                                    } catch (error) {
+                                        toast.error(error?.response?.data?.message || 'Could not add the bill to Credit Ledger');
+                                    }
+                                }
+                                setUdharOpen(true);
+                            }} className="w-full rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-3 text-sm font-bold text-indigo-700 active:scale-95 transition-transform">Credit Ledger</button>}
                             {savedBooking?.cancelled && (
                                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-700">
                                     Booking {savedBooking.bookingId} cancelled

@@ -134,6 +134,8 @@ const eventBookingSchema = new mongoose.Schema({
     bookingSource: { type: String, enum: ['ONLINE', 'OFFLINE'], default: 'ONLINE', index: true },
     // Offline booking only: the bill as the seller made it (charges, discount, TCS, round off, notes, payment split).
     offlineBill: { type: mongoose.Schema.Types.Mixed },
+    // Offline booking only: the seller clicked "Udhar" on this bill -> it is shown in the Credit Ledger.
+    inUdharLedger: { type: Boolean, default: false },
     overallStatus: {
         type: String,
         enum: ['PENDING', 'PAYMENT_PENDING', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],

@@ -121,16 +121,18 @@ const EventDashboard = () => {
                         Offline Quotation
                     </button>
                     <OfflineQuotationList open={quotationListOpen} onClose={() => setQuotationListOpen(false)} />
-                    {/* Udhar (Credit Ledger): below Offline Quotation */}
+                    {/* Udhar (Credit Ledger): below Offline Quotation - only when the admin turned it ON for this seller */}
+                    {user?.creditLedgerEnabled === true && (<>
                     <button
                         type="button"
                         onClick={() => setUdharOpen(true)}
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 shadow-sm active:scale-95 transition-transform"
                     >
                         <HiOutlineClipboardDocumentList className="h-4 w-4" />
-                        Udhar
+                        Credit Ledger
                     </button>
                     <UdharLedger open={udharOpen} onClose={() => setUdharOpen(false)} />
+                    </>)}
                     </div>
                     )}
                 </div>

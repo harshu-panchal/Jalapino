@@ -8,7 +8,7 @@ import {
     resetPassword,
     reuploadSellerDocuments,
 } from "../controller/sellerAuthController.js";
-import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer, listOfflineQuotations, getOfflineQuotation, saveOfflineQuotation, getUdharLedger, getUdharCustomer, saveUdharCreditLimit } from "../controller/sellerController.js";
+import { getSellerProfile, updateSellerProfile, requestWithdrawal, getNearbySellers, acceptSellerTerms, searchOfflineCustomers, saveOfflineCustomer, listOfflineQuotations, getOfflineQuotation, saveOfflineQuotation, getUdharLedger, getUdharCustomer, saveUdharCreditLimit, addBillToUdhar } from "../controller/sellerController.js";
 import { getSellerStats, getSellerEarnings } from "../controller/sellerStatsController.js";
 import { sellerUpdateOnlineEventBooking, createOfflineEventBooking, createOfflineRazorpayOrder, cancelOfflineEventBooking, getOfflineBookingPayment, getOfflineBookingBill, updateOfflineBookingQuantities, createOfflinePaymentLink, getOfflinePaymentLinkStatus, cancelOfflinePaymentLink } from "../controller/eventBookingController.js";
 import { getMySellerPlans, createSellerPlanOrder, verifySellerPlanPayment } from "../controller/sellerPlanController.js";
@@ -79,6 +79,7 @@ router.post("/offline-quotations", verifyToken, allowRoles("seller"), saveOfflin
 router.get("/udhar-ledger", verifyToken, allowRoles("seller"), getUdharLedger);
 router.get("/udhar-ledger/:mobile", verifyToken, allowRoles("seller"), getUdharCustomer);
 router.put("/udhar-ledger/:mobile/limit", verifyToken, allowRoles("seller"), saveUdharCreditLimit);
+router.post("/udhar-ledger/bills/:id", verifyToken, allowRoles("seller"), addBillToUdhar);
 // Offline Booking: Razorpay for the online part, then the booking is saved (bookingSource OFFLINE).
 router.post("/offline-bookings/razorpay/create", verifyToken, allowRoles("seller"), createOfflineRazorpayOrder);
 router.post("/offline-bookings/razorpay/link", verifyToken, allowRoles("seller"), createOfflinePaymentLink);

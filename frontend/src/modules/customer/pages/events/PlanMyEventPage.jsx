@@ -431,6 +431,8 @@ const PlanMyEventPage = ({ offlineSeller = null, onOfflineBack, sellerOnlineEdit
             sessionStorage.removeItem('jalapino_offline_quotation_bill');
             sessionStorage.removeItem('jalapino_offline_quotation_ref'); // new booking -> new quotation number
             sessionStorage.removeItem('jalapino_offline_booking_edit'); // new booking -> never updates an old one
+            // New booking -> a new bill, also for the same mobile (the earlier Requested bill is not overwritten).
+            Object.keys(sessionStorage).filter(k => k.startsWith('jalapino_offline_requested_')).forEach(k => sessionStorage.removeItem(k));
         }
     }, []);
     const offlineEditView = offlineEditState?.offlineEditView || null;

@@ -91,6 +91,7 @@ export function formatSellerApplication(seller) {
     udharPaymentEnabled: Boolean(seller.udharPaymentEnabled),
     mixPaymentEnabled: Boolean(seller.mixPaymentEnabled),
     balanceRequestEnabled: Boolean(seller.balanceRequestEnabled),
+    creditLedgerEnabled: Boolean(seller.creditLedgerEnabled),
     subscriptionPlans: seller.subscriptionPlans || [],
     eventDetailsEnabled: seller.eventDetailsEnabled ?? false,
     primaryContactEnabled: seller.primaryContactEnabled ?? true,

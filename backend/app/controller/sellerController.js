@@ -786,19 +786,22 @@ export const saveOfflineQuotation = async (req, res) => {
 };
 
 // Udhar (Credit Ledger) of this seller: read only, made from the seller's own offline bookings in the DB.
-// Only confirmed offline bookings with a payment are counted (Requested / Cancelled are not).
+// Only offline bills put in Udhar by the seller ("Udhar" button) are counted; Cancelled are not.
 // GET /seller/udhar-ledger?q=<name or mobile>&from=YYYY-MM-DD&to=YYYY-MM-DD
 // GET /seller/udhar-ledger/:mobile?from&to      -> one customer: bills + payment statement
 // PUT /seller/udhar-ledger/:mobile/limit {creditLimit}
 const udharRound2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+// Admin "Credit Ledger" toggle (DB): only the sellers it is ON for can use it.
+const creditLedgerOff = async (sellerId) => (await Seller.findById(sellerId).select("creditLedgerEnabled").lean())?.creditLedgerEnabled !== true;
+const CREDIT_LEDGER_OFF = "Credit Ledger is not enabled for your shop.";
 const getUdharBookings = async (sellerId, query = {}, mobile = "") => {
   const EventBooking = (await import("../models/event/EventBooking.js")).default;
   const filter = {
     "services.seller": sellerId,
     bookingSource: "OFFLINE",
     overallStatus: { $in: ["CONFIRMED", "COMPLETED"] },
-    amountPaid: { $gt: 0 },
     offlineBill: { $exists: true },
+    inUdharLedger: true, // only bills the seller put in Udhar ("Udhar" button on the bill), paid or not yet paid
   };
   if (mobile) filter["offlineBill.customer.mobile"] = mobile;
   const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
@@ -820,6 +823,7 @@ const getUdharBill = (b) => {
 
 export const getUdharLedger = async (req, res) => {
   try {
+    if (await creditLedgerOff(req.user.id)) return handleResponse(res, 403, CREDIT_LEDGER_OFF);
     const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
     const bookings = await getUdharBookings(req.user.id, req.query);
     const byMobile = new Map();
@@ -827,7 +831,9 @@ export const getUdharLedger = async (req, res) => {
       const mobile = String(b.offlineBill?.customer?.mobile || "").replace(/\D/g, "");
       if (!mobile) return;
       const bill = getUdharBill(b);
-      const row = byMobile.get(mobile) || { mobile, name: "", address: "", startDate: b.createdAt, outstanding: 0, excess: 0, bills: 0 };
+      const row = byMobile.get(mobile) || { mobile, name: "", address: "", startDate: b.createdAt, sales: 0, received: 0, outstanding: 0, excess: 0, bills: 0 };
+      row.sales = udharRound2(row.sales + bill.total);
+      row.received = udharRound2(row.received + bill.paid);
       // Latest bill's name / address
       row.name = String(b.offlineBill.customer.name || row.name || "").trim();
       row.address = String(b.offlineBill.customer.address || row.address || "").trim();
@@ -849,6 +855,8 @@ export const getUdharLedger = async (req, res) => {
     }
     customers.sort((a, b) => b.outstanding - a.outstanding || new Date(b.startDate) - new Date(a.startDate));
     return handleResponse(res, 200, "Udhar ledger", {
+      totalSales: udharRound2(customers.reduce((s, c) => s + c.sales, 0)),
+      totalReceived: udharRound2(customers.reduce((s, c) => s + c.received, 0)),
       totalOutstanding: udharRound2(customers.reduce((s, c) => s + c.outstanding, 0)),
       totalExcess: udharRound2(customers.reduce((s, c) => s + c.excess, 0)),
       customers,
@@ -860,6 +868,7 @@ export const getUdharLedger = async (req, res) => {
 
 export const getUdharCustomer = async (req, res) => {
   try {
+    if (await creditLedgerOff(req.user.id)) return handleResponse(res, 403, CREDIT_LEDGER_OFF);
     const mobile = String(req.params.mobile || "").replace(/\D/g, "");
     if (!/^\d{10}$/.test(mobile)) return handleResponse(res, 400, "A valid 10-digit mobile number is required");
     const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
@@ -882,6 +891,8 @@ export const getUdharCustomer = async (req, res) => {
       startDate: bookings[0]?.createdAt || null,
       creditLimit,
       creditBalance: creditLimit > 0 ? udharRound2(creditLimit - outstanding) : null,
+      totalSales: udharRound2(bills.reduce((s, b) => s + b.total, 0)),
+      totalReceived: udharRound2(bills.reduce((s, b) => s + b.paid, 0)),
       outstanding,
       excess: udharRound2(bills.reduce((s, b) => s + b.excess, 0)),
       bills,
@@ -892,8 +903,34 @@ export const getUdharCustomer = async (req, res) => {
   }
 };
 
+// POST /seller/udhar-ledger/bills/:id -> "Udhar" clicked on this offline bill: the bill is put in the Credit Ledger.
+export const addBillToUdhar = async (req, res) => {
+  try {
+    if (await creditLedgerOff(req.user.id)) return handleResponse(res, 403, CREDIT_LEDGER_OFF);
+    const id = String(req.params.id || "");
+    if (!/^[a-f\d]{24}$/i.test(id)) return handleResponse(res, 400, "Invalid booking");
+    const EventBooking = (await import("../models/event/EventBooking.js")).default;
+    const booking = await EventBooking.findOneAndUpdate(
+      { _id: id, "services.seller": req.user.id, bookingSource: "OFFLINE", offlineBill: { $exists: true } },
+      { $set: { inUdharLedger: true } },
+      { new: true }
+    ).select("_id bookingId amountPaid overallStatus offlineBill.customer.mobile").lean();
+    if (!booking) return handleResponse(res, 404, "Booking not found");
+    return handleResponse(res, 200, "Bill added to Udhar", {
+      _id: booking._id,
+      bookingId: booking.bookingId,
+      mobile: String(booking.offlineBill?.customer?.mobile || "").replace(/\D/g, ""),
+      // Shown in the ledger right away (a cancelled bill is not counted).
+      shown: ["CONFIRMED", "COMPLETED"].includes(booking.overallStatus),
+    });
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
 export const saveUdharCreditLimit = async (req, res) => {
   try {
+    if (await creditLedgerOff(req.user.id)) return handleResponse(res, 403, CREDIT_LEDGER_OFF);
     const mobile = String(req.params.mobile || "").replace(/\D/g, "");
     if (!/^\d{10}$/.test(mobile)) return handleResponse(res, 400, "A valid 10-digit mobile number is required");
     const creditLimit = Number(req.body?.creditLimit);
