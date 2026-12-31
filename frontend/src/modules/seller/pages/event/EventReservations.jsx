@@ -423,31 +423,8 @@ const EventReservations = () => {
             const type = (Array.isArray(types) ? types : []).find(t => t.name === r.eventType);
             const bookedDate = r.eventDate ? new Date(r.eventDate).toISOString().slice(0, 10) : '';
             const multipleEvents = (r.multipleEvents || []).map(({ id, typeId, typeName, date, time, remarks }) => ({ id, typeId, typeName, date, time, remarks }));
-            // Same rule as the customer "Edit": only before the seller's advance booking notice (buffer) of the booked date/time starts.
-            if (seller.advanceBookingBufferEnabled && bookedDate) {
-                const toMin = (value) => {
-                    const match = String(value || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
-                    if (!match) return null;
-                    let hours = Number(match[1]);
-                    const period = match[3]?.toUpperCase();
-                    if (period === 'PM' && hours !== 12) hours += 12;
-                    if (period === 'AM' && hours === 12) hours = 0;
-                    return hours * 60 + Number(match[2] || 0);
-                };
-                const parts = String(r.eventTime || '').split('-').map(p => p.trim()).filter(Boolean);
-                const openMin = toMin(seller.shopOpeningTime);
-                const closeMin = toMin(seller.shopClosingTime);
-                const shopTiming = seller.shopTimingsEnabled && openMin !== null && closeMin !== null && openMin < closeMin;
-                let checkMin = shopTiming ? (parts.length > 0 ? toMin(parts[parts.length - 1]) : closeMin) : (parts.length > 0 ? toMin(parts[0]) : null);
-                if (checkMin === null) checkMin = 23 * 60 + 59;
-                const checkAt = new Date(`${bookedDate}T00:00:00`);
-                checkAt.setHours(Math.floor(checkMin / 60), checkMin % 60, 0, 0);
-                const buffer = Number(seller.advanceBookingBuffer) || 0;
-                const bufferHours = buffer <= 0 ? 0 : seller.advanceBookingBufferUnit === 'hours' ? buffer : (buffer * 24) + Math.max(0, Number.parseFloat(String(seller.advanceBookingBufferTime ?? 0)) || 0);
-                if (checkAt.getTime() < Date.now() + bufferHours * 60 * 60 * 1000) {
-                    throw new Error("This booking can't be edited now. The seller's advance booking notice time has started.");
-                }
-            }
+            // Seller: Update Bill until the booking is marked as completed (canUpdateOnline); the advance booking notice
+            // (buffer) limit is only for the customer's Orders "Edit".
             // Advance (any payment) received: Booking Date & Time Slot can't be changed.
             const dateTimeLocked = (Number(r.amountPaid) || 0) > 0 || ['ADVANCE_PAID', 'PAID', 'REFUNDED'].includes(r.paymentStatus);
             sessionStorage.setItem(`jalapino_online_booking_edit_products_${r._id}`, JSON.stringify((r.selectedProducts || [])

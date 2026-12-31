@@ -452,6 +452,8 @@ export const createEventBooking = async (req, res) => {
         // Orders "Edit" (online booking): the same booking is updated, not a new one.
         const editBookingId = req.body?.editBookingId;
         let editBooking = null;
+        // Seller "Update Bill" (Event Reservations): edit until the booking is marked as completed (no advance notice limit).
+        const sellerEdit = req.sellerEdit === true;
         if (editBookingId) {
             editBooking = mongoose.Types.ObjectId.isValid(editBookingId) ? await EventBooking.findById(editBookingId) : null;
             if (!editBooking || String(editBooking.customer) !== String(customerId)) {
@@ -466,7 +468,7 @@ export const createEventBooking = async (req, res) => {
             // Edit is allowed only before the seller's advance booking notice (buffer) of the booked date/time starts.
             const editSeller = await Seller.findById(sellerId).select('advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime shopTimingsEnabled shopOpeningTime shopClosingTime').lean();
             const bookedDateStr = editBooking.eventDate ? new Date(editBooking.eventDate).toISOString().slice(0, 10) : '';
-            if (editSeller && bookedDateStr && !isBookingWithinAdvanceNotice(editSeller, bookedDateStr, editBooking.eventTime)) {
+            if (!sellerEdit && editSeller && bookedDateStr && !isBookingWithinAdvanceNotice(editSeller, bookedDateStr, editBooking.eventTime)) {
                 return handleResponse(res, 400, "This booking can't be edited now. The seller's advance booking notice time has started.");
             }
             // Advance (any payment) received: booked date & time slot stay as they are.
@@ -585,7 +587,11 @@ export const createEventBooking = async (req, res) => {
         }
 
         const sellerForAdvanceCheck = await Seller.findById(sellerId).select('advanceBookingBufferEnabled advanceBookingBuffer advanceBookingBufferUnit advanceBookingBufferTime shopTimingsEnabled shopOpeningTime shopClosingTime').lean();
-        if (sellerForAdvanceCheck && !isBookingWithinAdvanceNotice(sellerForAdvanceCheck, eventDateStr, requestedTime)) {
+        // Seller Update Bill on the same booked date / time slot: not limited by the advance notice (a new date / slot still is).
+        const sellerSameSlot = sellerEdit && editBooking?.eventDate
+            && new Date(editBooking.eventDate).toISOString().split('T')[0] === eventDateStr
+            && String(editBooking.eventTime || '').trim() === requestedTime;
+        if (!sellerSameSlot && sellerForAdvanceCheck && !isBookingWithinAdvanceNotice(sellerForAdvanceCheck, eventDateStr, requestedTime)) {
             const bookingStart = getBookingStart(eventDateStr, requestedTime);
             return handleResponse(res, 400, `Booking requires advance notice until ${bookingStart?.toLocaleString() || 'the selected time'}.`);
         }
@@ -821,7 +827,7 @@ export const sellerUpdateOnlineEventBooking = async (req, res) => {
         if (booking.bookingSource === 'OFFLINE') {
             return handleResponse(res, 400, 'This booking can no longer be edited.');
         }
-        return createEventBooking({ body: { ...(req.body || {}), sellerId, editBookingId: String(req.params.id) }, user: { id: String(booking.customer) } }, res);
+        return createEventBooking({ body: { ...(req.body || {}), sellerId, editBookingId: String(req.params.id) }, user: { id: String(booking.customer) }, sellerEdit: true }, res);
     } catch (error) {
         console.error('Seller online booking update error:', error);
         return handleResponse(res, 500, 'Failed to update booking');

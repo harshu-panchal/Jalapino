@@ -2872,8 +2872,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                         )}
                     </div>
 
-                    {/* Customization Options form depending on Seller config */}
-                    {!isOfflineBooking && sellerCfg?.customizationEngineEnabled && (sellerCfg?.quoteThemeSelection || sellerCfg?.quoteBudgetSelection || sellerCfg?.quoteColorCombination || sellerCfg?.quoteReferencePhotoUpload || sellerCfg?.quoteCustomerNotes) && (
+                    {/* Customization Options form depending on Seller config (not in the seller's online booking "Update Bill") */}
+                    {!isOfflineBooking && !onlineBookingEdit?.bySeller && sellerCfg?.customizationEngineEnabled && (sellerCfg?.quoteThemeSelection || sellerCfg?.quoteBudgetSelection || sellerCfg?.quoteColorCombination || sellerCfg?.quoteReferencePhotoUpload || sellerCfg?.quoteCustomerNotes) && (
                         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
                             <div className="flex items-center justify-between gap-4 mb-4">
                                 <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
@@ -3202,8 +3202,8 @@ const EventSellerDetailPage = ({ embeddedState, onBack }) => {
                             )}
                         </div>
                     )}
-                    {/* Live Chat with Seller (Socket.io) */}
-                    {!isOfflineBooking && sellerCfg?.customizationEngineEnabled && sellerCfg?.quoteCustomerNotes && (
+                    {/* Live Chat with Seller (Socket.io) (not in the seller's online booking "Update Bill") */}
+                    {!isOfflineBooking && !onlineBookingEdit?.bySeller && sellerCfg?.customizationEngineEnabled && sellerCfg?.quoteCustomerNotes && (
                         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm flex flex-col h-[380px] overflow-hidden">
                             <div className="bg-slate-50 px-5 py-3 border-b border-slate-150 flex items-center justify-between">
                                 <div className="flex items-center gap-2">

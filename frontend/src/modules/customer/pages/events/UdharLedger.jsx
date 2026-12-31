@@ -209,6 +209,79 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
         }
     };
 
+    // Payment Receive (whole account): payment modes the admin allowed for this seller (same as the offline checkout).
+    const [payInput, setPayInput] = useState('');
+    const [payMode, setPayMode] = useState('Cash');
+    useEffect(() => { setPayInput(''); }, [mobile]);
+    const payModes = [
+        ['Cash', 'Cash (COD)'],
+        user?.physicalPaymentOfflineEnabled && ['UPI', 'Physical Payment UPI'],
+        (user?.razorpayOfflineEnabled ?? user?.acceptsRazorpay) !== false && ['Online', 'Online (Razorpay)'],
+    ].filter(Boolean);
+    const payModeShown = payModes.some(([m]) => m === payMode) ? payMode : 'Cash';
+    const saveAccountPayment = async (amount, razorpay) => {
+        const res = await axiosInstance.post(`/seller/udhar-ledger/${mobile}/receive`, { amount, mode: payModeShown, ...(razorpay ? { razorpay } : {}) });
+        toast.success(`₹${fmt2(amount)} received · Transaction ID ${res?.data?.result?.txnId || '-'}`);
+        setPayInput('');
+        await loadAccount();
+        setListKey(k => k + 1); // list's Outstanding too
+    };
+    const receiveAccountPayment = async (amount) => {
+        if (busy || !(amount > 0) || !mobile) return;
+        setBusy('receive');
+        try {
+            if (payModeShown !== 'Online') { await saveAccountPayment(amount); return; }
+            if (!window.Razorpay) throw new Error('Razorpay could not load. Please check the internet and refresh.');
+            const order = (await axiosInstance.post('/seller/offline-bookings/razorpay/create', { amount }))?.data?.result;
+            if (!order?.id) throw new Error('Could not start Razorpay payment');
+            await new Promise((resolve) => {
+                const rzp = new window.Razorpay({
+                    key: import.meta.env.VITE_RAZORPAY_KEY_ID || "rzp_test_S3IcSS1NbymL6D",
+                    amount: order.amount,
+                    currency: order.currency,
+                    order_id: order.id,
+                    name: user?.shopName || 'Jalapino',
+                    description: `Credit Ledger - ${account?.name || mobile}`,
+                    prefill: { name: account?.name || '', contact: mobile },
+                    theme: { color: '#4338ca' },
+                    handler: async (response) => {
+                        try { await saveAccountPayment(amount, response); } catch (error) { toast.error(error?.response?.data?.message || error.message || 'Could not save the payment'); }
+                        resolve();
+                    },
+                    modal: { ondismiss: () => { toast.info('Razorpay payment cancelled'); resolve(); } },
+                });
+                rzp.on('payment.failed', (r) => toast.error(r?.error?.description || 'Razorpay payment failed'));
+                rzp.open();
+            });
+        } catch (error) {
+            toast.error(error?.response?.data?.message || error.message || 'Could not save the payment');
+        } finally {
+            setBusy('');
+        }
+    };
+
+    // Payment Statement only: PDF / Excel / Mail.
+    const statementRows = () => (account?.payments || []).map((p, i) => [i + 1, dateTimeText(p.at), p.bookingId, modeText(p.mode), p.txnId || '-', fmt2(p.amount)]);
+    const statementHead = ['Sr No.', 'Date & Time', 'Bill No.', 'Payment Mode', 'Transaction ID', 'Amount'];
+    const handleStatement = async (kind) => {
+        if (!account || busy) return;
+        const rows = statementRows();
+        if (rows.length === 0) { toast.error('No payments to share'); return; }
+        const name = `Payment_Statement_${account.name || account.mobile}`.replace(/[^\w-]+/g, '_');
+        const lines = [`Customer: ${account.name} | Mobile: ${account.mobile}`, `Period: ${periodLabel}`, `Total Payment Received: Rs. ${fmt2(account.totalReceived)}`];
+        setBusy(`statement-${kind}`);
+        try {
+            if (kind === 'excel') { saveBlob(csvBlob([['Payment Statement'], ...lines.map(l => [l]), [], statementHead, ...rows]), `${name}.csv`); return; }
+            const blob = await pdfBlob('Payment Statement', lines, [{ title: '', head: statementHead, body: rows }]);
+            if (kind === 'pdf') { saveBlob(blob, `${name}.pdf`); return; }
+            await shareFile(blob, `${name}.pdf`, `Payment Statement - ${account.name} (${account.mobile})\n\n${rows.map(r => `${r[0]}. ${r[1]} · ${r[2]} · ${r[3]} · ${r[4]} · Rs. ${r[5]}`).join('\n')}`, 'mail', account.mobile);
+        } catch (error) {
+            toast.error(error?.message || 'Could not share');
+        } finally {
+            setBusy('');
+        }
+    };
+
     // Share / download: all customers or this customer's full account.
     const periodLabel = period === 'range' ? `${range.from || '...'} to ${range.to || '...'}` : (PERIODS.find(([v]) => v === period)?.[1] || 'All');
     const listFile = () => ({
@@ -225,7 +298,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
             `Total Credit Sales: Rs. ${fmt2(account.totalSales)} | Total Payment Received: Rs. ${fmt2(account.totalReceived)} | Total Outstanding: Rs. ${fmt2(account.outstanding)} | Excess Payment: Rs. ${fmt2(account.excess)}`],
         head: ['Sr No.', 'Bill No.', 'Bill Date', 'Total Amount', 'Paid Amount', 'Balance Due', 'Status'],
         body: account.bills.map((b, i) => [i + 1, b.bookingId, dayText(b.createdAt), fmt2(b.total), fmt2(b.paid), fmt2(b.balance), b.balance > 0 ? 'DUE' : 'FULL PAID']),
-        statement: account.payments.map((p, i) => [i + 1, dateTimeText(p.at), p.bookingId, modeText(p.mode), fmt2(p.amount)]),
+        statement: account.payments.map((p, i) => [i + 1, dateTimeText(p.at), p.bookingId, modeText(p.mode), p.txnId || '-', fmt2(p.amount)]),
         text: `Udhar Account - ${account.name} (${account.mobile})\nTotal Outstanding: Rs. ${fmt2(account.outstanding)}\n\n${account.bills.map((b, i) => `${i + 1}. ${b.bookingId} (${dayText(b.createdAt)}): Rs. ${fmt2(b.total)} - Rs. ${fmt2(b.paid)} = ${b.balance > 0 ? `Rs. ${fmt2(b.balance)} DUE` : 'FULL PAID'}`).join('\n')}`,
     });
     // Complete sheet: the customer list, and the account opened with Manage (if any) below it.
@@ -234,7 +307,6 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
         const a = mobile && account ? accountFile() : null;
         if (f.body.length === 0 && !a) { toast.error('No data to share'); return; }
         setBusy(`share-${kind}`);
-        const statementHead = ['Sr No.', 'Date & Time', 'Bill No.', 'Payment Mode', 'Amount'];
         try {
             if (kind === 'excel') {
                 const rows = [['Credit Ledger (Udhar)'], ...f.lines.map(l => [l]), [], f.head, ...f.body,
@@ -275,7 +347,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
     // Sheet: "Last Month / 3 Month / 6 Month / 1 Year / Date Range Filter - In drop down"
     const filters = (
         <div className="flex flex-col gap-2">
-            <label className="block text-center text-xs font-bold text-slate-700">Last Month / 3 Month / 6 Month / 1 Year / Date Range Filter
+            <label className="block text-center text-xs font-bold text-slate-700">Filter by Period
                 <select value={period} onChange={(e) => setPeriod(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm text-slate-800 outline-none focus:border-purple-400">
                     {PERIODS.map(([v, l]) => <option key={v || 'all'} value={v}>{l}</option>)}
                 </select>
@@ -322,7 +394,7 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
                                     </div>
                                     <div className="col-span-2 bg-white p-3 md:col-span-1">{filters}</div>
                                 </div>
-                                <label className="block border-t border-slate-300 p-3 text-center text-xs font-bold text-slate-700">Search Button / By Name Or Mob No.
+                                <label className="block border-t border-slate-300 p-3 text-center text-xs font-bold text-slate-700">
                                     <input type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name / Mobile No." className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-left text-sm font-normal text-slate-800 outline-none focus:border-purple-400" />
                                 </label>
                             </div>
@@ -493,19 +565,41 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
                                             )}
                                         </div>
 
-                                        {/* Payment Receive Option: balance of a due bill, taken on its "Update Bill" (offline checkout, as now) */}
+                                        {/* Payment Receive Option: one amount for the whole account (not bill wise). It is adjusted on the
+                                            due bills, oldest first; payment modes = what the admin allowed for this seller (DB). */}
                                         <div className="overflow-hidden rounded-xl border border-slate-300">
                                             <p className="border-b border-slate-300 bg-sky-100 px-3 py-2 text-sm font-bold text-slate-800">Payment Receive Option</p>
-                                            {dueBills.length === 0 ? <p className="py-4 text-center text-sm font-semibold text-emerald-600">No balance due</p> : (
-                                                <div className="divide-y divide-slate-200">
-                                                    {dueBills.map(b => (
-                                                        <div key={b._id} className="flex flex-col gap-2 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-                                                            <span className="min-w-0"><span className="break-all font-semibold text-indigo-700">{b.bookingId}</span> <span className="text-xs text-slate-500">· {dayText(b.createdAt)}</span> <span className="block font-bold text-amber-700">Balance Due ₹{fmt2(b.balance)}</span></span>
-                                                            <button type="button" disabled={Boolean(busy)} onClick={() => receivePayment(b)} className="shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-60">{busy === `pay-${b._id}` ? 'Opening…' : 'Receive Payment'}</button>
+                                            {dueBills.length === 0 ? <p className="py-4 text-center text-sm font-semibold text-emerald-600">No balance due</p> : (() => {
+                                                const totalDue = Math.round(dueBills.reduce((s, b) => s + b.balance, 0) * 100) / 100;
+                                                const payAmount = Math.round((Number(payInput) || 0) * 100) / 100;
+                                                return (
+                                                    <div className="space-y-3 p-3">
+                                                        <div className="flex items-center justify-between gap-3 text-sm"><span className="font-bold text-slate-700">Total Outstanding Amount <span className="block text-xs font-semibold text-slate-500">कुल बकाया</span></span><span className="shrink-0 text-lg font-black text-amber-700">₹{fmt2(totalDue)}</span></div>
+                                                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                                                            <div className="relative">
+                                                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
+                                                                <input type="number" min="0" step="0.01" inputMode="decimal" value={payInput} onChange={(e) => setPayInput(e.target.value)} placeholder="Amount received" className="w-full rounded-lg border border-slate-200 py-2 pl-7 pr-3 text-sm font-bold text-slate-800 outline-none focus:border-purple-400" />
+                                                            </div>
+                                                            <button type="button" onClick={() => setPayInput(String(totalDue))} className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700">Full Amount ₹{fmt2(totalDue)}</button>
                                                         </div>
-                                                    ))}
-                                                </div>
-                                            )}
+                                                        <div className={`grid grid-cols-1 gap-2 ${payModes.length > 2 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                                                            {payModes.map(([m, l]) => <button key={m} type="button" onClick={() => setPayMode(m)} className={`rounded-lg border px-2 py-2 text-xs font-bold ${payModeShown === m ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-emerald-300 bg-white text-emerald-700'}`}>{l}</button>)}
+                                                        </div>
+                                                        {payModeShown === 'UPI' && (
+                                                            <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-center">
+                                                                {user?.paymentQrCode && <img src={user.paymentQrCode} alt="Seller Payment QR" className="mx-auto h-40 w-40 rounded-xl border border-slate-200 bg-white object-contain" />}
+                                                                {user?.paymentUpiId && <p className="break-all text-xs text-slate-600">UPI ID: <b>{user.paymentUpiId}</b></p>}
+                                                                <p className="text-[11px] text-slate-500">{user?.paymentQrCode || user?.paymentUpiId ? 'Check that the payment is received, then click the button below.' : 'Please add your QR code or UPI ID in Profile.'}</p>
+                                                            </div>
+                                                        )}
+                                                        {payAmount > totalDue + 0.01 && <p className="text-xs font-bold text-rose-600">Amount is more than the total outstanding ₹{fmt2(totalDue)}</p>}
+                                                        <div className="flex items-center justify-between text-sm"><span className="font-bold text-slate-700">Balance after this payment</span><span className={`font-black ${totalDue - payAmount > 0 ? 'text-amber-700' : 'text-emerald-600'}`}>₹{fmt2(Math.max(0, totalDue - payAmount))}</span></div>
+                                                        <button type="button" disabled={Boolean(busy) || !(payAmount > 0) || payAmount > totalDue + 0.01} onClick={() => receiveAccountPayment(payAmount)} className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-md disabled:opacity-60">
+                                                            {busy === 'receive' ? 'Saving…' : payModeShown === 'Online' ? `Pay ₹${fmt2(payAmount)} with Razorpay` : `${payModeShown === 'UPI' ? 'Payment' : 'Cash'} Received ₹${fmt2(payAmount)} - Save`}
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })()}
                                         </div>
                                     </>
                                 );
@@ -521,10 +615,19 @@ const UdharLedger = ({ open, onClose, mobile: openMobile = '' }) => {
                                                 <div className="min-w-0">
                                                     <p className="font-semibold text-slate-700">{modeText(p.mode)} <span className="break-all text-xs font-medium text-indigo-700">· {p.bookingId}</span></p>
                                                     <p className="text-[11px] text-slate-500">{dateTimeText(p.at)}</p>
+                                                    {p.txnId && <p className="break-all text-[11px] font-semibold text-slate-600">Transaction ID: {p.txnId}</p>}
                                                 </div>
                                                 <span className="shrink-0 font-extrabold text-emerald-700">₹{fmt2(p.amount)}</span>
                                             </div>
                                         ))}
+                                    </div>
+                                )}
+                                {/* This Payment Statement only: PDF / Excel / Mail */}
+                                {account.payments.length > 0 && (
+                                    <div className="grid grid-cols-3 gap-2 border-t border-slate-200 p-3">
+                                        <button type="button" disabled={Boolean(busy)} onClick={() => handleStatement('pdf')} className="rounded-lg bg-purple-600 px-2 py-2 text-xs font-bold text-white disabled:opacity-60">PDF Download</button>
+                                        <button type="button" disabled={Boolean(busy)} onClick={() => handleStatement('excel')} className="rounded-lg bg-emerald-600 px-2 py-2 text-xs font-bold text-white disabled:opacity-60">Excel Download</button>
+                                        <button type="button" disabled={Boolean(busy)} onClick={() => handleStatement('mail')} className="rounded-lg border border-sky-300 bg-white px-2 py-2 text-xs font-bold text-sky-700 disabled:opacity-60">Mail</button>
                                     </div>
                                 )}
                             </div>

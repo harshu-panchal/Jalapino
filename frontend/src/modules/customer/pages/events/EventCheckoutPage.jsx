@@ -679,12 +679,20 @@ const EventCheckoutPage = () => {
         const reason = cancelReason.trim();
         if (!reason) { toast.error('Please write the cancellation reason'); return; }
         // Before the payment (Generate Bill done): the Requested booking is cancelled the same way, then this bill is closed.
-        const requested = !savedBooking ? requestedRef.current : null;
+        // Update Bill (booking opened for update, before it is marked as completed): this same booking is cancelled.
+        const requested = !savedBooking ? (requestedRef.current || (bookingEdit?._id ? bookingEdit : null)) : null;
         if (cancelling || !(savedBooking?._id || requested?._id)) return;
         setCancelling(true);
         if (requested) {
             try {
                 await axiosInstance.post(`/seller/offline-bookings/${requested._id}/cancel`, { reason });
+                if (!requestedRef.current && bookingEdit?._id) {
+                    // Booking cancelled: opened in Event Reservations (it can no longer be updated here).
+                    try { sessionStorage.removeItem(OFFLINE_BOOKING_EDIT_KEY); } catch { /* storage blocked */ }
+                    toast.success(`Booking ${requested.bookingId} cancelled`);
+                    navigate(`/seller/reservations?id=${requested._id}`, { replace: true });
+                    return;
+                }
                 keepRequested(null);
                 setBillInvoiceNo('');
                 try {
@@ -1619,13 +1627,14 @@ const EventCheckoutPage = () => {
                                     <div className="flex shrink-0 gap-2">
                                         <button type="button" onClick={() => { persistOfflineDraft(); navigate(backPath); }} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-700 active:scale-95 transition-transform">Edit</button>
                                         <button type="button" onClick={() => { setCancelOpen(false); setBillReady(false); }} className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 active:scale-95 transition-transform">Close Bill</button>
-                                        {requestedBooking?._id && <button type="button" onClick={() => setCancelOpen(o => !o)} disabled={cancelling} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:scale-95 transition-transform">Cancel</button>}
+                                        {(requestedBooking?._id || bookingEdit?._id) && <button type="button" onClick={() => setCancelOpen(o => !o)} disabled={cancelling} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 active:scale-95 transition-transform">Cancel</button>}
                                     </div>
                                 )}
                             </div>
-                            {(savedBooking ? !savedBooking.cancelled : Boolean(requestedBooking?._id && !billLocked && !payLink)) && cancelOpen && (
+                            {(savedBooking ? !savedBooking.cancelled : Boolean((requestedBooking?._id || bookingEdit?._id) && !billLocked && !payLink)) && cancelOpen && (
                                 <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/60 p-3">
                                     <textarea rows={3} maxLength={500} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Cancellation reason" className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-rose-400" />
+                                    {!savedBooking && bookingEdit?._id && billReceivedBefore > 0 && <p className="text-[11px] text-slate-500">₹{fmt2(billReceivedBefore)} received will not be refunded automatically.</p>}
                                     {savedBooking && billReceived > 0 && <p className="text-[11px] text-slate-500">₹{fmt2(billReceived)} received will not be refunded automatically.</p>}
                                     <button type="button" onClick={handleInvoiceCancel} disabled={cancelling} className="w-full rounded-xl bg-rose-600 py-2.5 text-sm font-bold text-white disabled:opacity-60">{cancelling ? 'Saving…' : 'Save & Cancel Booking'}</button>
                                 </div>
@@ -1784,6 +1793,8 @@ const EventCheckoutPage = () => {
                                         {billPayModes.map(([m, label]) => (
                                             <button key={m} type="button" onClick={() => takePayment('advance', m)} className={`rounded-lg border px-2 py-2 text-xs font-bold ${billIsAdvance && !billMixOn && billPayModeShown === m ? 'border-purple-600 bg-purple-600 text-white' : 'border-purple-200 bg-white text-purple-700'}`}>{m === 'Cash' ? 'Cash (COD)' : label}</button>
                                         ))}
+                                        {/* Split Payment (admin ON): advance token, split in the Split Payment box below */}
+                                        {mixAllowed && <button type="button" onClick={() => { takePayment('advance', billPayModeShown); setBillMix(prev => ({ ...prev, on: true })); }} className={`rounded-lg border px-2 py-2 text-xs font-bold ${billIsAdvance && billMixOn ? 'border-purple-600 bg-purple-600 text-white' : 'border-purple-200 bg-white text-purple-700'}`}>Split Payment</button>}
                                     </div>
                                 </div>
                             )}
@@ -1797,6 +1808,8 @@ const EventCheckoutPage = () => {
                                         {billPayModes.map(([m, label]) => (
                                             <button key={m} type="button" onClick={() => takePayment('full', m)} className={`rounded-lg border px-2 py-2 text-xs font-bold ${(!billUdharOn || (billBalanceUpdate && !billIsKeep)) && !billMixOn && billPayModeShown === m ? 'border-amber-600 bg-amber-600 text-white' : 'border-amber-300 bg-white text-amber-700'}`}>{label}</button>
                                         ))}
+                                        {/* Split Payment (admin ON): balance, split in the Split Payment box below */}
+                                        {mixAllowed && <button type="button" onClick={() => { takePayment('full', billPayModeShown); setBillMix(prev => ({ ...prev, on: true })); }} className={`rounded-lg border px-2 py-2 text-xs font-bold ${billMixOn && !billIsKeep ? 'border-amber-600 bg-amber-600 text-white' : 'border-amber-300 bg-white text-amber-700'}`}>Split Payment</button>}
                                         <button type="button" onClick={() => setBillUdhar({ on: true, keep: true, received: '' })} className={`rounded-lg border px-2 py-2 text-xs font-bold ${billIsKeep ? 'border-amber-600 bg-amber-600 text-white' : 'border-amber-300 bg-white text-amber-700'}`}>{udharAllowed ? 'Udhar' : 'Pay Later'}</button>
                                     </div>
                                 </div>

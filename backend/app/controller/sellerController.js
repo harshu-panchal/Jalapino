@@ -872,7 +872,7 @@ export const getUdharCustomer = async (req, res) => {
     const mobile = String(req.params.mobile || "").replace(/\D/g, "");
     if (!/^\d{10}$/.test(mobile)) return handleResponse(res, 400, "A valid 10-digit mobile number is required");
     const OfflineCustomer = (await import("../models/offlineCustomer.js")).default;
-    const { getOfflinePaymentHistory } = await import("./eventBookingController.js");
+    const { getOfflinePaymentLog } = await import("./eventBookingController.js");
     const [bookings, saved] = await Promise.all([
       getUdharBookings(req.user.id, req.query, mobile),
       OfflineCustomer.findOne({ seller: req.user.id, mobile }).select("name address creditLimit").lean(),
@@ -881,8 +881,12 @@ export const getUdharCustomer = async (req, res) => {
     const last = bookings[bookings.length - 1]?.offlineBill?.customer || {};
     const outstanding = udharRound2(bills.reduce((s, b) => s + b.balance, 0));
     const creditLimit = Number(saved?.creditLimit) || 0;
-    // Payment Statement: every amount received on these bills (mode, date & time), oldest first.
-    const payments = bookings.flatMap((b) => getOfflinePaymentHistory(b).map((p) => ({ ...p, bookingId: b.bookingId })))
+    // Payment Statement: every amount received on these bills (mode, date & time, transaction ID), oldest first.
+    // Same list as the bill's payment history; Razorpay rows show their payment id.
+    const payments = bookings.flatMap((b) => [
+      ...getOfflinePaymentLog(b).map((p) => ({ mode: p.mode, amount: udharRound2(p.amount), at: p.at || null, txnId: p.txnId || "" })),
+      ...(b.razorpayPayments || []).filter((p) => Number(p.amount) > 0).map((p) => ({ mode: "Online", amount: udharRound2(p.amount), at: p.paidAt || null, txnId: p.paymentId || "" })),
+    ].map((p) => ({ ...p, bookingId: b.bookingId })))
       .sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
     return handleResponse(res, 200, "Udhar customer", {
       mobile,
@@ -923,6 +927,99 @@ export const addBillToUdhar = async (req, res) => {
       // Shown in the ledger right away (a cancelled bill is not counted).
       shown: ["CONFIRMED", "COMPLETED"].includes(booking.overallStatus),
     });
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+// POST /seller/udhar-ledger/:mobile/receive { amount, mode: Cash | UPI | Online, razorpay?: { razorpay_order_id, razorpay_payment_id, razorpay_signature } }
+// Credit Ledger "Payment Receive": one amount for the customer's whole account. It is adjusted on the due bills,
+// oldest first; each bill gets its part saved the same way as a bill payment (amount paid, payment history, status).
+export const receiveUdharPayment = async (req, res) => {
+  try {
+    if (await creditLedgerOff(req.user.id)) return handleResponse(res, 403, CREDIT_LEDGER_OFF);
+    const mobile = String(req.params.mobile || "").replace(/\D/g, "");
+    if (!/^\d{10}$/.test(mobile)) return handleResponse(res, 400, "A valid 10-digit mobile number is required");
+    const amount = udharRound2(req.body?.amount);
+    if (!(amount > 0)) return handleResponse(res, 400, "Please enter the amount received");
+    const mode = ["Cash", "UPI", "Online"].includes(req.body?.mode) ? req.body.mode : "";
+    if (!mode) return handleResponse(res, 400, "Please choose the payment mode");
+    // Payment options from the admin (same as the offline booking checkout): Cash always; Physical Payment UPI / Razorpay only when ON.
+    const seller = await Seller.findById(req.user.id).select("physicalPaymentOfflineEnabled razorpayOfflineEnabled acceptsRazorpay").lean();
+    if (mode === "UPI" && !seller?.physicalPaymentOfflineEnabled) return handleResponse(res, 400, "Physical Payment UPI (Offline) is not enabled for this seller.");
+    if (mode === "Online" && (seller?.razorpayOfflineEnabled ?? seller?.acceptsRazorpay) === false) return handleResponse(res, 400, "Online payment (Razorpay) is not enabled for this seller.");
+
+    const EventBooking = (await import("../models/event/EventBooking.js")).default;
+    const { getOfflineUpiPart, getOfflinePaymentLog, closeConflictingUnpaidBookings } = await import("./eventBookingController.js");
+    const ids = (await getUdharBookings(req.user.id, {}, mobile)).filter((b) => getUdharBill(b).balance > 0).map((b) => b._id);
+    const bills = ids.length ? await EventBooking.find({ _id: { $in: ids } }).sort({ createdAt: 1 }) : [];
+    const outstanding = udharRound2(bills.reduce((s, b) => s + Math.max(0, udharRound2(b.totalAmount) - udharRound2(b.amountPaid)), 0));
+    if (!(outstanding > 0)) return handleResponse(res, 400, "No balance is due for this customer");
+    if (amount > outstanding + 0.01) return handleResponse(res, 400, `Amount is more than the total outstanding ₹${outstanding}`);
+
+    // Online: the Razorpay payment is checked (this seller's order, signature, captured, same amount, not used before).
+    let rzp = null;
+    if (mode === "Online") {
+      const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body?.razorpay || {};
+      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return handleResponse(res, 400, "Please collect the amount with Razorpay first.");
+      const crypto = (await import("crypto")).default;
+      const expected = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest("hex");
+      if (expected !== razorpay_signature) return handleResponse(res, 400, "Invalid Razorpay signature");
+      if (await EventBooking.exists({ "razorpayPayments.paymentId": razorpay_payment_id })) return handleResponse(res, 409, "This Razorpay payment is already used.");
+      const Razorpay = (await import("razorpay")).default;
+      const razorpay = new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET });
+      let [order, payment] = await Promise.all([razorpay.orders.fetch(razorpay_order_id), razorpay.payments.fetch(razorpay_payment_id)]);
+      if (String(order?.notes?.offlineSellerId || "") !== String(req.user.id) || payment?.order_id !== razorpay_order_id) return handleResponse(res, 400, "This payment does not belong to this seller");
+      if (payment.status === "authorized" && Math.abs(udharRound2(Number(payment.amount) / 100) - amount) <= 0.01) {
+        try { payment = await razorpay.payments.capture(razorpay_payment_id, payment.amount, payment.currency || "INR"); } catch { payment = await razorpay.payments.fetch(razorpay_payment_id); }
+      }
+      if (payment.status !== "captured") return handleResponse(res, 400, "Razorpay payment is not completed yet");
+      if (Math.abs(udharRound2(Number(payment.amount) / 100) - amount) > 0.01) return handleResponse(res, 400, `Razorpay paid ₹${udharRound2(Number(payment.amount) / 100)} but the amount is ₹${amount}`);
+      rzp = { paymentId: razorpay_payment_id, orderId: razorpay_order_id };
+    }
+
+    // Transaction ID of this receipt (Razorpay: its payment id), shown in the Payment Statement.
+    const txnId = rzp ? rzp.paymentId : `CL-${Date.now()}`;
+    const at = new Date();
+    let left = amount;
+    const adjusted = [];
+    for (const b of bills) {
+      if (!(left > 0)) break;
+      const total = udharRound2(b.totalAmount);
+      const before = udharRound2(b.amountPaid);
+      const part = udharRound2(Math.min(left, total - before));
+      if (!(part > 0)) continue;
+      const upiBefore = getOfflineUpiPart(b);
+      const log = getOfflinePaymentLog(b);
+      b.amountPaid = udharRound2(before + part);
+      if (mode === "Online") {
+        b.razorpayPayments = [...(b.razorpayPayments || []), { paymentId: rzp.paymentId, orderId: rzp.orderId, amount: part, paidAt: at }];
+      } else {
+        b.codAmountCollected = udharRound2((Number(b.codAmountCollected) || 0) + part);
+      }
+      const withSeller = Math.min(b.amountPaid, udharRound2(b.codAmountCollected));
+      const upi = udharRound2(upiBefore + (mode === "UPI" ? part : 0));
+      b.offlineBill = {
+        ...(b.offlineBill || {}),
+        received: b.amountPaid,
+        cash: udharRound2(withSeller - upi),
+        upi,
+        online: udharRound2(b.amountPaid - withSeller),
+        balance: udharRound2(Math.max(0, total - b.amountPaid)),
+        lastPaidAt: at,
+        payments: mode === "Online" ? log : [...log, { mode, amount: part, at, txnId }],
+      };
+      b.markModified("offlineBill");
+      if (mode !== "Online") b.paymentMode = upi > 0 && Math.abs(upi - b.amountPaid) < 0.01 ? "PHYSICAL" : "COD";
+      b.paymentStatus = b.amountPaid >= total - 0.5 ? "PAID" : "ADVANCE_PAID";
+      if (!b.refundBaseEventDate) { b.refundBaseEventDate = b.eventDate; b.refundBaseEventTime = b.eventTime; }
+      await b.save();
+      // First payment of a Requested bill: other unpaid offline bookings of that date / slot are closed (same as a bill payment).
+      if (before <= 0) await closeConflictingUnpaidBookings(b, { offlineOnly: true });
+      adjusted.push({ bookingId: b.bookingId, amount: part, balance: b.offlineBill.balance });
+      left = udharRound2(left - part);
+    }
+    return handleResponse(res, 200, `₹${amount} received`, { txnId, mode, amount, adjusted });
   } catch (error) {
     return handleResponse(res, 500, error.message);
   }
